@@ -115,6 +115,11 @@ if MODE == 'scan':
 # Keep one classifier per experiment in its own config file. Tags missing
 # from the config are reported in the log, which catches typos.
 #
+# **Repeated scans.** Type `#aborted` on the new scan to give it the previous
+# scan's start info, or `#repeat` / `#cont` for the previous text plus what you
+# typed. The watcher rewrites the new scan's `ScanInfoScanNNN.ini` with the full
+# text (keeping `.ini.orig`), so the repeat of a `#focus` scan runs the focus jobs.
+#
 # - **`DisplayJob`** draws figures from the columns the default jobs have just
 #   added, without analysing again.
 # - **`AveragedBackground`** writes the scan's mean image as

@@ -611,11 +611,36 @@ class ScanDataAnalyzer:
     def get_scan_info_text(self, print_data=False):
         with open(os.path.join(self.top_dir, 'scans', 'Scan%03d' %self.scan, 'ScanInfoScan%03d.ini' %self.scan)) as f:
             lines = f.readlines()
-        scan_info_text = lines[2].split('"')[1]
-        
+        line = lines[2]
+        # between the first and last quote, so quotes inside the text don't cut it short
+        scan_info_text = line[line.index('"') + 1:line.rindex('"')]
+
         if print_data:
             print('Scan Information  : %s' %scan_info_text)
         return scan_info_text
+
+    def set_scan_info_text(self, text):
+        """
+        Replace the scan's start info (the quoted value ``get_scan_info_text``
+        reads, line 3 of ``ScanInfoScanNNN.ini``), keeping the other lines and
+        line endings. The original file is kept as ``ScanInfoScanNNN.ini.orig``
+        the first time (never overwritten). Quotes in ``text`` become ``'``.
+        """
+        path = os.path.join(self.top_dir, 'scans', 'Scan%03d' % self.scan,
+                            'ScanInfoScan%03d.ini' % self.scan)
+        with open(path, 'rb') as f:
+            raw = f.read()
+        lines = raw.decode('latin-1').splitlines(keepends=True)
+        line = lines[2]
+        start, end = line.index('"'), line.rindex('"')
+        if end <= start:
+            raise ValueError(f"{path}: line 3 has no quoted start info: {line!r}")
+        lines[2] = line[:start + 1] + text.replace('"', "'") + line[end:]
+        if not os.path.exists(path + '.orig'):
+            with open(path + '.orig', 'wb') as f:
+                f.write(raw)
+        with open(path, 'wb') as f:
+            f.write(''.join(lines).encode('latin-1', errors='replace'))
 
         
     # Controls specs (search_replace_filename / column_math_filename below): a
