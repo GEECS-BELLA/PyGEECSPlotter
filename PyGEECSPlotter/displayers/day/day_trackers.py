@@ -213,10 +213,12 @@ def scan_sheet_row(scan, columns=(), stats=('mean',), tags=None):
     """
     from PyGEECSPlotter.scan_data_analyzers.scan_classifier import scan_tags
     data = scan.data if scan.data is not None else pd.DataFrame()
-    try:
-        info = scan.get_scan_info_text()
-    except Exception:
-        info = ''
+    info = getattr(scan, 'start_info', None)      # set by the watcher (inherited text)
+    if info is None:
+        try:
+            info = scan.get_scan_info_text()
+        except Exception:
+            info = ''
     if tags is None:
         tags = scan_tags(info)
     param = scan.scan_parameter

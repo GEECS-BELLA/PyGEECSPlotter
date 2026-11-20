@@ -391,6 +391,8 @@ class ScanWatcher:
             self._log(f"{label}: could not load the sfile")
             print(traceback.format_exc())
             return None
+        # #aborted / #repeat / #cont: full start info from the previous scan (.ini rewritten)
+        info, info_from = self.classifier.resolve_info(s, write=self.write)
         if s.aborted:
             self._log(f"{label}: no shots, skipped")
             for tracker in self.classifier.day:          # e.g. a scan sheet row
@@ -401,8 +403,11 @@ class ScanWatcher:
                         self._log(f"{label}: day tracker {tracker.name} failed")
                         print(traceback.format_exc())
             return s
-        jobs, tags = self.classifier.jobs_for(s)
+        from PyGEECSPlotter.scan_data_analyzers.scan_classifier import scan_tags
+        jobs, tags = self.classifier.jobs_for(s, tags=None if info is None else scan_tags(info))
         s.provenance_extra = {'tags': tags, **self.classifier.provenance()}
+        if info_from is not None:
+            s.provenance_extra.update(start_info=info, start_info_from=info_from)
         self._log(f"{label}: analysing ({len(jobs)} jobs"
                   + (f"; tags {' '.join('#' + t for t in tags)}" if tags else '') + ")")
         for job in jobs:

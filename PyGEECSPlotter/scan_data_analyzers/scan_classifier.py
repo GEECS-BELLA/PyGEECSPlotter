@@ -36,6 +36,48 @@ def read_scan_tags(scan):
         return []
 
 
+# Marker tags on a repeated scan that take its start info from the scan before:
+# 'replace' = the previous scan's text only (e.g. #aborted: same scan again);
+# 'append'  = the previous scan's text, then this scan's own text.
+INHERIT_TAGS = {'aborted': 'replace', 'repeat': 'append', 'cont': 'append'}
+_COPIED_NOTE = re.compile(r'\s*\(copied from Scan\d+\)')
+
+
+def _without_tags(text, tags):
+    pattern = re.compile(r'#(?:' + '|'.join(map(re.escape, tags)) + r')\b', re.IGNORECASE)
+    return ' '.join(pattern.sub('', text).split())
+
+
+def resolve_start_info(scan, inherit=None, _depth=0):
+    """
+    ``(text, source_scan)``: ``scan``'s full start info. If its own text has
+    a marker tag (``inherit``, default ``INHERIT_TAGS``), the previous scan's
+    (N-1, itself resolved, so chains work) text is used ('replace'), or that
+    plus this scan's text without the marker ('append'), ending with
+    ``(copied from ScanNNN)``; ``source_scan`` is N-1, else None. A missing
+    previous scan info leaves the text as it is (with a warning).
+    """
+    from PyGEECSPlotter.scan_data_analyzers.scan_data_analysis import ScanDataAnalyzer
+    inherit = INHERIT_TAGS if inherit is None else inherit
+    own = scan.get_scan_info_text()
+    marks = [t for t in scan_tags(own) if t in inherit]
+    if not marks or _depth > 20:
+        return own, None
+    previous = int(scan.scan) - 1
+    try:
+        prev_scan = ScanDataAnalyzer(top_dir=scan.top_dir, scan=previous)
+        prev_text = resolve_start_info(prev_scan, inherit, _depth + 1)[0]
+    except (OSError, IndexError, ValueError) as e:
+        warnings.warn(f"{scan.scan_label}: #{marks[0]} but no start info for Scan{previous:03d} "
+                      f"({type(e).__name__}); kept its own text.", stacklevel=2)
+        return own, None
+    parts = [_COPIED_NOTE.sub('', prev_text).strip()]
+    if not any(inherit[t] == 'replace' for t in marks):
+        parts.append(_without_tags(own, inherit))
+    parts.append(f'(copied from Scan{previous:03d})')
+    return ' '.join(p for p in parts if p), previous
+
+
 class Tag:
     """
     What one hashtag does.
@@ -80,12 +122,34 @@ class ScanClassifier:
         into every result's provenance record.
     """
 
-    def __init__(self, jobs=(), tags=(), day=(), config_file=None):
+    def __init__(self, jobs=(), tags=(), day=(), config_file=None, inherit=None):
         from PyGEECSPlotter.scan_data_analyzers.live_analysis import as_jobs
         self.jobs = as_jobs(jobs)
         self.tags = {t.name: t for t in tags}
         self.day = list(day)
         self.config_file = os.fspath(config_file) if config_file is not None else None
+        self.inherit = dict(INHERIT_TAGS if inherit is None else inherit)
+
+    def resolve_info(self, scan, write=True):
+        """
+        ``(text, source_scan)``: the scan's full start info (``resolve_start_info``
+        with ``inherit``), also set as ``scan.start_info``. When it came from the
+        previous scan and ``write``, the scan's .ini is rewritten with it
+        (``set_scan_info_text``; original kept as .ini.orig). ``(None, None)``
+        if the scan info can't be read.
+        """
+        try:
+            own = scan.get_scan_info_text()
+            text, source = resolve_start_info(scan, self.inherit) if self.inherit else (own, None)
+        except Exception as e:
+            warnings.warn(f"{scan.scan_label}: could not read the scan info ({e}).", stacklevel=2)
+            return None, None
+        if source is not None:
+            print(f"{scan.scan_label}: start info from Scan{source:03d}: {text!r}")
+            if write and text != own:
+                scan.set_scan_info_text(text)
+        scan.start_info = text
+        return text, source
 
     def provenance(self):
         """``{'config': path, 'config_sha256': hash}`` (empty without a config file)."""
