@@ -231,7 +231,7 @@ class ImageAnalyzer(DiagnosticAnalyzer):
                         norm=display_dict.get('norm', None),
                         cmap=display_dict.get('cmap', 'RdBu'),
                         interpolation=display_dict.get('interpolation', None),
-                        origin='lower',
+                        origin=display_dict.get('origin', 'lower'),
                         extent=extent,
                         vmin=display_dict.get('vmin', None),
                         vmax=display_dict.get('vmax', None),
