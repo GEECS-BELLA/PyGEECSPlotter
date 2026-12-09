@@ -127,6 +127,11 @@ ScanWatcher(experiment_dir=r'N:\data', classifier=classifier).start()
   for that scan with `modify=` (see `tweak_job`), or replace them entirely with
   `replace_default=True`.
 - **Unknown tags** are reported in the log, which catches typos.
+- **Repeated scans:** `#aborted` on a new scan gives it the previous scan's start info, and
+  `#repeat` / `#cont` give the previous scan's text plus the new text. The new scan's
+  `ScanInfoScanNNN.ini` is rewritten with the full text (original kept as `.ini.orig`), so
+  its tags, scan sheet row and provenance follow. Change the markers with
+  `ScanClassifier(inherit=...)`.
 - **`AveragedBackground`** writes `analysis/ScanNNN<diag>_averaged.png`. Later scans
   that use `use_bg` pick it up, and an existing file is never overwritten.
 - **Day trackers** update `analysis/today/` after every scan:

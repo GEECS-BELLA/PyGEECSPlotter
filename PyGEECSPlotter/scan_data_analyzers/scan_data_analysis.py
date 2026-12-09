@@ -611,11 +611,36 @@ class ScanDataAnalyzer:
     def get_scan_info_text(self, print_data=False):
         with open(os.path.join(self.top_dir, 'scans', 'Scan%03d' %self.scan, 'ScanInfoScan%03d.ini' %self.scan)) as f:
             lines = f.readlines()
-        scan_info_text = lines[2].split('"')[1]
-        
+        line = lines[2]
+        # between the first and last quote, so quotes inside the text don't cut it short
+        scan_info_text = line[line.index('"') + 1:line.rindex('"')]
+
         if print_data:
             print('Scan Information  : %s' %scan_info_text)
         return scan_info_text
+
+    def set_scan_info_text(self, text):
+        """
+        Replace the scan's start info (the quoted value ``get_scan_info_text``
+        reads, line 3 of ``ScanInfoScanNNN.ini``), keeping the other lines and
+        line endings. The original file is kept as ``ScanInfoScanNNN.ini.orig``
+        the first time (never overwritten). Quotes in ``text`` become ``'``.
+        """
+        path = os.path.join(self.top_dir, 'scans', 'Scan%03d' % self.scan,
+                            'ScanInfoScan%03d.ini' % self.scan)
+        with open(path, 'rb') as f:
+            raw = f.read()
+        lines = raw.decode('latin-1').splitlines(keepends=True)
+        line = lines[2]
+        start, end = line.index('"'), line.rindex('"')
+        if end <= start:
+            raise ValueError(f"{path}: line 3 has no quoted start info: {line!r}")
+        lines[2] = line[:start + 1] + text.replace('"', "'") + line[end:]
+        if not os.path.exists(path + '.orig'):
+            with open(path + '.orig', 'wb') as f:
+                f.write(raw)
+        with open(path, 'wb') as f:
+            f.write(''.join(lines).encode('latin-1', errors='replace'))
 
         
     # Controls specs (search_replace_filename / column_math_filename below): a
@@ -1303,6 +1328,7 @@ class ScanDataAnalyzer:
                     analysis_label=analysis_label,
                     keep_unanalysed=keep_unanalysed,
                     provenance=analysis_provenance(analyzer, self, extra={'source': 'analyze_scan'}),
+                    summary_name=getattr(analyzer, 'summary_name', None),
                 )
 
         return add_columns_df
@@ -1363,6 +1389,7 @@ class ScanDataAnalyzer:
                                   target_filename=None,
                                   summary_label=None,
                                   provenance=None,
+                                  summary_name=None,
                                   ):
         """
         Write per-shot result columns into the sfile on disk, and the same
@@ -1375,6 +1402,8 @@ class ScanDataAnalyzer:
             (e.g. ``scans/ScanNNN/ScanDataScanNNN.txt``); same format.
         summary_label: label in the summary file name only (default:
             ``analysis_label``); left out when empty.
+        summary_name: names the summary / provenance files when there is no
+            ``diagnostic`` (e.g. ``'column_math'``).
         provenance: dict from ``utils.provenance.analysis_provenance``; written
             (with the columns and shot count added) as
             ``Scan003_<diagnostic>[_<label>]_provenance.json`` beside the
@@ -1409,13 +1438,14 @@ class ScanDataAnalyzer:
 
         analysis_dir = get_analysis_dir(self.top_dir, self.scan, make_dir=True)
         label = analysis_label if summary_label is None else summary_label
-        add_columns_path = os.path.join(analysis_dir, summary_filename(self.scan, diagnostic, label))
+        stem = diagnostic or summary_name
+        add_columns_path = os.path.join(analysis_dir, summary_filename(self.scan, stem, label))
         add_columns_df.to_csv(add_columns_path, index=False, sep='\t')
         if provenance is not None and target_filename is None:
             record = dict(provenance, shots=int(len(add_columns_df)), written_to=target,
                           columns=[c for c in add_columns_df.columns if c not in ('scan', 'Shotnumber')])
             write_controls_from_python(
-                os.path.join(analysis_dir, provenance_filename(self.scan, diagnostic, label)), record)
+                os.path.join(analysis_dir, provenance_filename(self.scan, stem, label)), record)
         print(f'Columns added to {target}')
 
     def mean_std_diagnostic(self, analyzer, bg=None, ddof=0, show_progress=False, rows=None):

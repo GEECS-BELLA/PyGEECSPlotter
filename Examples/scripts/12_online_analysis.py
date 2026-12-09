@@ -115,6 +115,11 @@ if MODE == 'scan':
 # Keep one classifier per experiment in its own config file. Tags missing
 # from the config are reported in the log, which catches typos.
 #
+# **Repeated scans.** Type `#aborted` on the new scan to give it the previous
+# scan's start info, or `#repeat` / `#cont` for the previous text plus what you
+# typed. The watcher rewrites the new scan's `ScanInfoScanNNN.ini` with the full
+# text (keeping `.ini.orig`), so the repeat of a `#focus` scan runs the focus jobs.
+#
 # - **`DisplayJob`** draws figures from the columns the default jobs have just
 #   added, without analysing again.
 # - **`AveragedBackground`** writes the scan's mean image as
@@ -122,7 +127,12 @@ if MODE == 'scan':
 # - **`DayImages`** shows one shot per scan (first, max or median of a column)
 #   with a shared colour scale, to catch drift.
 # - **`DayScalars`** plots per-scan mean ± std of chosen columns.
-# - **`ScanSheet`** keeps a table of the day's scans.
+# - **`ScanSheet(columns=[...])`** keeps the day's scan sheet,
+#   `analysis/today/scan_sheet.csv` (`sep='\t'` for a tab-delimited .txt). It has one row per
+#   scan: date, scan, shots, scan parameter and range, scan info, tags, and
+#   `'<column> MEAN'` for each column (`stats=` adds STD, MEDIAN, ...).
+#   `make_scan_sheet(DATA_ROOT, '2026-11-03', '2026-11-04', columns=[...])` builds the
+#   same sheet offline for a range of days.
 #
 # ## Provenance
 #
@@ -160,7 +170,7 @@ classifier = ScanClassifier(
     day=[
         DayImages(hpd, select='max', column='CAM-HPD-CCD max_counts'),
         DayScalars(['CAM-HPD-CCD x0', 'CAM-HPD-CCD y0', 'CAM-HPD-CCD max_counts'], name='HPD'),
-        ScanSheet(),
+        ScanSheet(columns=['Amplifier 3 [J]', 'CAM-HPD-CCD max_counts']),
     ],
 )
 
