@@ -25,8 +25,9 @@ dependencies = [
 [project.optional-dependencies]
 # LiveShotWatcher (live_shot_analysis) reads a scan's .tdms while it is written,
 # and shows the shots in a Qt window (displayers/live_gui).
+# docstream= (the Python scanner's document stream) needs pyzmq.
 # ScanWatcher (live_analysis) needs nothing extra.
-live = ["nptdms", "PyQt6"]
+live = ["nptdms", "PyQt6", "pyzmq"]
 # The magnetic spectrometer and e-beam profile analyzers additionally need the
 # private pw_py_magspec package (BellaCenter/PW-py-magspec), installed
 # separately. WavefrontAnalyzer needs the Imagine Optic WaveKit SDK

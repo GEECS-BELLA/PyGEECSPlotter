@@ -8,6 +8,9 @@
 # scan. Optionally, live windows (live_view.py) show the latest shot and scan
 # displayers redrawn as the scan runs, and the master control's multicast
 # messages (live_trigger.py) say which shot to look for and when a scan ends.
+# Scans the Python scanner runs have no .tdms and no multicast shot messages:
+# its document stream (live_docstream.py) gives their shots, each shot's row
+# (the .tdms row's stand-in) and their end.
 #
 # Threading: one controller loop (the thread that calls start()) owns all the
 # bookkeeping, so there are no shared-state races; a thread pool only runs
@@ -29,6 +32,8 @@ from PyGEECSPlotter.scan_data_analyzers.scan_data_analysis import ScanDataAnalyz
 from PyGEECSPlotter.scan_data_analyzers.live_analysis import LiveJob, online_output_dir
 from PyGEECSPlotter.scan_data_analyzers.live_view import LiveView, read_scan_info
 from PyGEECSPlotter.scan_data_analyzers.live_trigger import TriggerListener
+from PyGEECSPlotter.scan_data_analyzers.live_docstream import (
+    DocStreamListener, ANSWERED_SUFFIX, STAMP_SUFFIX)
 from PyGEECSPlotter.scan_data_analyzers.sfile_frame import merge_results, rename_result_columns
 from PyGEECSPlotter.utils.io_utils import file_lock
 from PyGEECSPlotter.utils.tdms_utils import TdmsTail, scan_tdms_path, alias_map_for_scan
@@ -131,6 +136,13 @@ class _ScanState:
         self.newer_since = None  # time a newer scan was first seen started
         self.written_at = {}     # shot -> mtime of its newest input file
         self.latency = {}        # shot -> s from written_at to shown
+        self.doc_run = False     # the Python scanner's run (its start document came)
+        self.doc_names = {}      # event key -> sfile column name, from the start document
+        self.doc_rows = {}       # shot -> its primary row (document stream)
+        self.doc_records = {}    # device -> {acq_timestamp: record} (its <device>_stream)
+        self.doc_version = 0     # bumped on every row / record kept
+        self.doc_built = -1      # doc_version the context was built from
+        self.doc_stopped = False # the run's stop document came
 
 
 class LiveShotWatcher:
@@ -232,6 +244,24 @@ class LiveShotWatcher:
         ``experiment_dir`` is given as that path itself.
     trigger_settle_s : float
         File-settle time of a triggered shot (``file_settle_s`` otherwise).
+    docstream : str, optional
+        The Python scanner's document stream, e.g. ``'<host>:5568'``
+        (the worker's ``[qserver] doc_addr``; see ``live_docstream``): the
+        shot clock and context of scans the Python scanner runs, which send
+        no ``Path>>`` multicast and write no ``.tdms``. The start document
+        begins the scan; each shot's row names the shot (its announced shot,
+        the number in its file names) once its devices have delivered, and
+        stands in for its ``.tdms`` row: ``Bin #``, the motors and conditions
+        under their sfile names, plus the scalars of each device's record
+        that answered the shot (``required_columns`` wait for them). The
+        stop document ends the scan as soon as the sfile exists. Works
+        alongside ``trigger`` (master-control scans). Needs pyzmq. Without
+        it, a Python scan is still found (by its ``ScanInfoScanNNN.ini``),
+        but its shots are analysed at the end, with the sfile.
+    docstream_root : str, optional
+        The data root as the worker host sees it (its ``scan_folder``
+        paths), when ``experiment_dir`` is its local mapping, e.g.
+        ``docstream_root='/mnt/<share>/data'`` for ``experiment_dir=r'N:\data'``.
 
     The live windows need an interactive matplotlib backend and ``start()``
     called from the main thread (a script, not a notebook cell).
@@ -246,7 +276,8 @@ class LiveShotWatcher:
                  file_settle_s=0.3, settle_s=30.0, abandon_grace_s=60.0, analyze_partial=False,
                  missing_input_timeout_s=10.0, show_shots=False, live_displayers=(),
                  gui_interval_s=1.0, on_shot=None, trigger=None, trigger_root=None,
-                 trigger_settle_s=0.1, live_view='qt', gui_options=None, end_process=False):
+                 trigger_settle_s=0.1, live_view='qt', gui_options=None, end_process=False,
+                 docstream=None, docstream_root=None):
         if experiment_dir is None and top_dir is None:
             raise ValueError("Give experiment_dir (watch today's folder) or top_dir.")
         if job is None and not live_displayers and not (show_shots and live_view == 'qt'):
@@ -284,6 +315,9 @@ class LiveShotWatcher:
         self.trigger_root = trigger_root
         self.trigger_settle_s = trigger_settle_s
         self.listener = None         # TriggerListener, once started
+        self.docstream = docstream
+        self.docstream_root = docstream_root
+        self.docs = None             # DocStreamListener, once started
         self._held = []              # trigger events of a scan after the one being watched
         self.state = None            # _ScanState of the scan being watched
         self.aliases = {}            # .tdms raw name -> sfile alias (from an earlier sfile)
@@ -315,6 +349,11 @@ class LiveShotWatcher:
             age = None if self.listener.last_packet is None else time.monotonic() - self.listener.last_packet
             extra = {'triggered': len(st.triggered), 'packets': self.listener.packets,
                      'last packet s': None if age is None else round(age, 1)}
+        if self.docs is not None:
+            age = None if self.docs.last_packet is None else time.monotonic() - self.docs.last_packet
+            extra.setdefault('triggered', len(st.triggered))
+            extra.update({'documents': self.docs.packets,
+                          'last document s': None if age is None else round(age, 1)})
         return {'scan': st.scan, **extra, 'files': len(st.files), 'tdms shots': len(st.context_rows),
                 'done': len(st.done),
                 'arriving': len(set(st.files) - set(st.complete) - st.done),
@@ -334,8 +373,17 @@ class LiveShotWatcher:
         except FileNotFoundError:
             return []
 
+    @staticmethod
+    def _started(top_dir, scan):
+        """The scan has started: its .tdms (master control) or its
+        ``ScanInfoScanNNN.ini`` (the Python scanner writes no .tdms) exists."""
+        if os.path.exists(scan_tdms_path(top_dir, scan)):
+            return True
+        label = f'Scan{int(scan):03d}'
+        return os.path.exists(os.path.join(top_dir, 'scans', label, f'ScanInfo{label}.ini'))
+
     def _next_scan(self, top_dir):
-        """The next scan to watch: started (its .tdms exists), not handled yet."""
+        """The next scan to watch: started (``_started``), not handled yet."""
         scans = self._scan_numbers(top_dir)
         if top_dir not in self.last_scan:
             # first look at this day: start_scan (first day only), else the
@@ -343,13 +391,13 @@ class LiveShotWatcher:
             if self.start_scan is not None and not self.last_scan:
                 self.last_scan[top_dir] = self.start_scan - 1
             else:
-                started = [n for n in scans if os.path.exists(scan_tdms_path(top_dir, n))]
+                started = [n for n in scans if self._started(top_dir, n)]
                 newest = max(started, default=0)
                 running = newest and not os.path.exists(
                     nav_utils.get_sfilename_from_top_dir(top_dir, newest))
                 self.last_scan[top_dir] = newest - 1 if running else newest
         for n in scans:
-            if n > self.last_scan[top_dir] and os.path.exists(scan_tdms_path(top_dir, n)):
+            if n > self.last_scan[top_dir] and self._started(top_dir, n):
                 return n
         return None
 
@@ -440,12 +488,15 @@ class LiveShotWatcher:
         being written waits for the next read). The next read waits at least
         twice as long as this one took, so the loop isn't kept busy reading.
         A failed read (locked) keeps the last good frame; the next poll tries
-        again."""
+        again. A scan with no .tdms (the Python scanner's) takes its context
+        from the document stream instead (``_doc_context``)."""
         if now < st.next_read:
             return
         try:
             size = os.path.getsize(st.tdms)
         except OSError:
+            if st.doc_rows:
+                self._doc_context(st)
             return
         if st.context is not None and size == st.context_size:
             return
@@ -611,16 +662,18 @@ class LiveShotWatcher:
             return None
         return os.path.join(self.experiment_dir, *parts[-3:])
 
+    def _local_root(self):
+        """The local experiment root (``experiment_dir``, or the one above ``top_dir``)."""
+        return self.experiment_dir or os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.normpath(self.fixed_top_dir))))
+
     def _start_trigger(self):
         """Start listening (once). A listener that can't start is logged and
         the watcher carries on with folder polling."""
+        self._start_docstream()
         if self.trigger is None or self.listener is not None:
             return
-        root_map = None
-        if self.trigger_root:
-            local = self.experiment_dir or os.path.dirname(os.path.dirname(os.path.dirname(
-                os.path.normpath(self.fixed_top_dir))))
-            root_map = (self.trigger_root, local)
+        root_map = (self.trigger_root, self._local_root()) if self.trigger_root else None
         try:
             self.listener = TriggerListener(self.trigger, lambda top: self._trigger_top(top) is not None,
                                             root_map, self._wake).start()
@@ -630,20 +683,57 @@ class LiveShotWatcher:
             self._log(f"Can't listen on {self.trigger} ({err!r}); finding shots by folder polling only")
             self.trigger = None
 
+    def _start_docstream(self):
+        """Subscribe to the Python scanner's document stream (once)."""
+        if self.docstream is None or self.docs is not None:
+            return
+        root_map = (self.docstream_root, self._local_root()) if self.docstream_root else None
+        try:
+            self.docs = DocStreamListener(self.docstream, lambda top: self._trigger_top(top) is not None,
+                                          root_map, self._wake).start()
+            self._log(f"Following the Python scanner's documents on {self.docs.address}"
+                      + (f" ({root_map[0]} -> {root_map[1]})" if root_map else ''))
+        except (OSError, ImportError) as err:
+            self._log(f"Can't follow {self.docstream} ({err!r}); Python-scanner shots are found "
+                      f"by folder polling only")
+            self.docstream = None
+
     def _handle_triggers(self):
-        """Apply the master-control events: a Path>> message begins its scan if
-        need be and marks its shot triggered (its files are then checked by
-        name); ScanEnd marks the scan ended. Messages for a later scan wait
-        until the current one is finished."""
-        events, self._held = self._held + self.listener.drain(), []
+        """Apply the master-control and document-stream events: a Path>>
+        message or a shot row begins its scan if need be and marks its shot
+        triggered (its files are then checked by name); ScanEnd or the run's
+        stop document marks the scan ended. A run's start document (and any
+        of its documents) also begins its scan; its rows and its devices'
+        records are kept as the shots' context. Events for a later scan
+        wait until the current one is finished."""
+        fresh = []
+        for source in (self.listener, self.docs):
+            if source is not None:
+                fresh += source.drain()
+        events, self._held = self._held + sorted(fresh, key=lambda e: e.t), []
         for ev in events:
             st = self.state
             if ev.kind == 'end':
+                if ev.scan is not None:         # a stop document: it names its run
+                    top = self._trigger_top(ev.top)
+                    if st is None or top is None:
+                        continue
+                    key = (os.path.normcase(os.path.normpath(top)), ev.scan)
+                    current = (os.path.normcase(os.path.normpath(st.top_dir)), st.scan)
+                    if key != current:
+                        if key > current:
+                            self._held.append(ev)   # the next scan's: after this one
+                        continue
+                if st is not None and ev.scan is not None:
+                    st.doc_stopped = True
                 if st is not None and st.ended_at is None:
                     st.ended_at = ev.t
-                    self._log(f"{st.label}: ScanEnd received; finishing when the sfile is written")
+                    status = getattr(ev, 'exit_status', None)
+                    self._log(f"{st.label}: " + ('ScanEnd received' if status is None
+                                                 else f'run stopped ({status})')
+                              + "; finishing when the sfile is written")
                 continue
-            if ev.kind != 'shot':
+            if ev.kind not in ('shot', 'start', 'record'):
                 continue
             top = self._trigger_top(ev.top)
             if top is None:
@@ -660,11 +750,60 @@ class LiveShotWatcher:
                 if (os.path.normcase(top), ev.scan) > (os.path.normcase(st.top_dir), st.scan):
                     self._held.append(ev)       # the next scan: after this one is finished
                 continue
+            if ev.kind == 'start':
+                self._doc_start(st, ev)
+                continue
+            if ev.kind == 'record':
+                stamp = ev.row.get(ev.device + STAMP_SUFFIX)
+                if stamp is not None and stamp == stamp:
+                    st.doc_records.setdefault(ev.device, {})[stamp] = ev.row
+                    st.doc_version += 1
+                continue
+            if getattr(ev, 'row', None) is not None:
+                st.doc_rows[ev.shot] = ev.row
+                st.doc_version += 1
             if ev.shot in st.done or ev.shot in st.triggered:
                 continue
             st.triggered[ev.shot] = ev.t
             st.expected[ev.shot] = {d: os.path.join(st.scan_dir, d, f'{st.label}_{d}_{ev.shot:03d}{e}')
                                     for d, e in self.inputs}
+
+    def _doc_start(self, st, ev):
+        """A run's start document: how its event keys are named in the sfile."""
+        st.doc_run = True
+        aliases = getattr(ev, 'column_aliases', None) or {}
+        st.doc_names = {key: aliases.get(header) or self.aliases.get(header, header)
+                        for key, header in (getattr(ev, 'headers', None) or {}).items()}
+        if aliases:                     # the run's own aliases name the required columns too
+            self.aliases = {**self.aliases, **aliases}
+            st.required = [self.aliases.get(c, c) for c in self.required_columns]
+        st.doc_version += 1
+
+    def _doc_context(self, st):
+        """The shots' context from the document stream, as the .tdms would give it:
+        each shot's row (``Shotnumber`` = its announced shot, ``Bin #``, the
+        sfile's names for the motors and conditions), plus, for each device
+        the row names (``<device>-answered``), the scalars of the record that
+        answered it. Rebuilt when a row or record has come in since."""
+        if st.doc_built == st.doc_version:
+            return
+        st.doc_built = st.doc_version
+        names = st.doc_names
+        frame = []
+        for shot in sorted(st.doc_rows):
+            row = st.doc_rows[shot]
+            ctx = {'Shotnumber': shot, 'Bin #': row.get('bin_number')}
+            for key, value in row.items():
+                if key in names:
+                    ctx[names[key]] = value
+                if key.endswith(ANSWERED_SUFFIX) and value == value and value is not None:
+                    record = st.doc_records.get(key[:-len(ANSWERED_SUFFIX)], {}).get(value)
+                    for rkey, rvalue in (record or {}).items():
+                        if rkey in names:
+                            ctx.setdefault(names[rkey], rvalue)
+            frame.append(ctx)
+        st.context = pd.DataFrame(frame)
+        st.context_rows = {shot: i for i, shot in enumerate(sorted(st.doc_rows))}
 
     def _check_triggered(self, st):
         """The expected files of triggered shots, checked by name (no listing)."""
@@ -841,11 +980,15 @@ class LiveShotWatcher:
     # ------------------------------------------------------------------
     def _scan_ended(self, st, now):
         """The sfile has stopped changing and ``sNinfo.txt`` exists (GEECS writes it
-        after the sfile), or, with no info file, the sfile is unchanged for ``settle_s``."""
+        after the sfile), or, with no info file, the sfile is unchanged for ``settle_s``.
+        After the Python scanner's stop document, the sfile existing is enough
+        (it is published whole, by rename)."""
         try:
             size = os.path.getsize(st.sfile)
         except OSError:
             return False
+        if st.doc_stopped and size > 0:
+            return True
         if st.sfile_size is None or st.sfile_size[0] != size:
             st.sfile_size = (size, now)
             return False
@@ -893,7 +1036,7 @@ class LiveShotWatcher:
         if st.ended_at is not None and now - st.ended_at >= self.settle_s:
             return True
         if st.newer_since is None:
-            if any(n > st.scan and os.path.exists(scan_tdms_path(st.top_dir, n))
+            if any(n > st.scan and self._started(st.top_dir, n)
                    for n in self._scan_numbers(st.top_dir)):
                 st.newer_since = now
             return False
@@ -977,7 +1120,7 @@ class LiveShotWatcher:
             self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=self.max_workers)
         self._start_gui()
         self._start_trigger()
-        if self.listener is not None:
+        if self.listener is not None or self.docs is not None:
             self._handle_triggers()
         st = self.state
         if st is None:
@@ -1086,6 +1229,9 @@ class LiveShotWatcher:
         if self.listener is not None:
             self.listener.stop()
             self.listener = None
+        if self.docs is not None:
+            self.docs.stop()
+            self.docs = None
         if self.gui_process is not None:
             self.gui_process.stop()
             self.gui_process = None
