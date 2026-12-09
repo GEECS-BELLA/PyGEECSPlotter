@@ -20,7 +20,7 @@ Modules are grouped by what they show:
                 MultiDiagnosticAlignment, FocalScanDisplayer, FocusStatsDisplayer,
                 MultiScan*
     magspec/    MagSpecAllE* (physical-units subclasses of the lineout and
-                image families)
+                image families); TurboICTWaterfall, ICTMatlabCompare
 
 Scalars, fits and statistics
 ----------------------------
@@ -110,6 +110,9 @@ Thin, physical-units subclasses of the families above for
 waterfall), and ``MagSpecAllESampledShots`` /
 ``MagSpecAllERepresentativePerBin`` (allE images in GeV/c x mrad on one
 colour scale). Run them on ``MagSpecAllEReader`` to avoid re-analysing.
+For ``TurboICTAnalyzer`` (ICT charge from the ``DAQ-AA-2`` scope):
+``TurboICTWaterfall`` (every shot's TurboICT or ICT Far trace) and
+``ICTMatlabCompare`` (Python vs MATLAB quickE charges, shot by shot).
 
 Optical spectrum family
 -----------------------
