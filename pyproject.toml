@@ -28,9 +28,10 @@ dependencies = [
 # docstream= (the Python scanner's document stream) needs pyzmq.
 # ScanWatcher (live_analysis) needs nothing extra.
 live = ["nptdms", "PyQt6", "pyzmq"]
-# The magnetic spectrometer and e-beam profile analyzers additionally need the
-# private pw_py_magspec package (BellaCenter/PW-py-magspec), installed
-# separately. WavefrontAnalyzer needs the Imagine Optic WaveKit SDK
+# The magnetic spectrometer, e-beam profile and TurboICT analyzers additionally
+# need the private pw_py_magspec package (BellaCenter/PW-py-magspec; >= 0.3.0
+# for TurboICT), installed separately. The SHWFS analyzers need the private
+# pw_py_shwfs package (wavefront-sensors repo). WavefrontAnalyzer needs the Imagine Optic WaveKit SDK
 # (see PYGEECS_WAVEKIT_PATH in the README).
 
 [tool.setuptools.packages.find]
