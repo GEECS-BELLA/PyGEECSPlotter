@@ -167,7 +167,8 @@ Each item was checked against the code on both branches.
   longer used.
 - **`environment.yml`:** a 177-line pinned export becomes a minimal conda-forge file.
 - **WaveKit:** the vendored SDK is removed. `WavefrontAnalyzer` loads `wavekit_py`
-  from `PYGEECS_WAVEKIT_PATH`.
+  from `PYGEECS_WAVEKIT_PATH`, which must be set (main's hardcoded shared-drive
+  default is gone).
 - **Private packages:**
   - magspec, e-beam profile and ICT analyzers need the private `pw_py_magspec`
     (`>= 0.3.0` for ICT);
@@ -294,8 +295,7 @@ Paths are relative to `PyGEECSPlotter/`.
   deprecated within this PR), the
   `DirectoryWatcherSFile*` / `SFileReanalyzer` aliases, and flat `ImageAnalyzer`
   keys.
-- **Hardcoded `N:\` paths:** `analyzers/wavefront_analysis.py` keeps one as the
-  `DEFAULT_WAVEKIT_PATH` default (overridable by env var; it was also on main). The
-  examples default `DATA_ROOT` to `N:\data`.
+- **Hardcoded `N:\` paths:** none in library code. The examples default
+  `DATA_ROOT` to `N:\data`.
 - **No regression tests:** the filter model, merge semantics and parallel path are
   the best candidates for a first `tests/` folder.

@@ -22,8 +22,8 @@ Optional extras, installed separately:
 - **Magnetic spectrometer / e-beam profile** analyzers (`analyzers/magspec/`)
   need the private `pw_py_magspec` package (BellaCenter/PW-py-magspec).
 - **`WavefrontAnalyzer`** needs the Imagine Optic WaveKit SDK (`wavekit_py`).
-  Point `PYGEECS_WAVEKIT_PATH` at the `wavekit_dlls` folder if it isn't at
-  the default shared-drive location.
+  Set the `PYGEECS_WAVEKIT_PATH` environment variable to the SDK's
+  `wavekit_dlls` folder (there is no default location).
 
 ## Quick start
 

@@ -21,11 +21,12 @@ from PyGEECSPlotter.utils.io_utils import read_scaled_png, write_scaled_png
 
 from PyGEECSPlotter.analyzers.image_analysis import ImageAnalyzer
 
-# The Imagine Optic WaveKit SDK lives on the shared drive and is only needed
-# when wavefront data is actually analysed. Import it lazily so this module
-# stays importable on machines without the drive mapped. Override the location
-# with the PYGEECS_WAVEKIT_PATH environment variable.
-DEFAULT_WAVEKIT_PATH = r'N:\Software\Installs and Manuals\Imagine Optic\wavekit_dlls'
+# The Imagine Optic WaveKit SDK is only needed when wavefront data is actually
+# analysed, so it is imported lazily and this module stays importable without
+# it. Its location (the wavekit_dlls folder) comes from the PYGEECS_WAVEKIT_PATH
+# environment variable, or from DEFAULT_WAVEKIT_PATH if set; with neither,
+# wavekit_py must already be importable.
+DEFAULT_WAVEKIT_PATH = None
 
 wkpy = None
 
@@ -35,17 +36,19 @@ def load_wavekit():
     if wkpy is not None:
         return wkpy
 
-    sdk_path = os.environ.get('PYGEECS_WAVEKIT_PATH', DEFAULT_WAVEKIT_PATH)
+    sdk_path = os.environ.get('PYGEECS_WAVEKIT_PATH') or DEFAULT_WAVEKIT_PATH
     if sdk_path and sdk_path not in sys.path:
         sys.path.append(sdk_path)
 
     try:
         import wavekit_py
     except ImportError as e:
+        where = (f'looked in {sdk_path!r}' if sdk_path
+                 else 'PYGEECS_WAVEKIT_PATH is not set')
         raise ImportError(
-            'Could not import wavekit_py (the Imagine Optic WaveKit SDK), '
-            f'looked in {sdk_path!r}. Set PYGEECS_WAVEKIT_PATH to the '
-            'wavekit_dlls directory if it lives elsewhere.'
+            f'Could not import wavekit_py (the Imagine Optic WaveKit SDK); {where}. '
+            'Set the PYGEECS_WAVEKIT_PATH environment variable to the SDK\'s '
+            'wavekit_dlls folder.'
         ) from e
 
     wkpy = wavekit_py

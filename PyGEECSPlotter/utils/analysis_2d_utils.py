@@ -50,7 +50,6 @@ def clip_roi(roi, shape):
     return r0, max(r0, r1), c0, max(c0, c1)
 
 
-@staticmethod    
 def extract_subarray(array, x0, y0, n, ny=None):
     """
     n x n (or ny x n) window centred on pixel (x0, y0), zero-padded where
