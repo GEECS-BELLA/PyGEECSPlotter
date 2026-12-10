@@ -137,8 +137,7 @@ class LiveJob:
             write_lineouts=write and self.write_lineouts, parallel=self.parallel,
             display_data=write and self.write_displayed,
             write_displayed=write and self.write_displayed,
-            column_prefix=self.column_prefix,
-            extra_info_str=self.analysis_label or '')
+            column_prefix=self.column_prefix)
         if write and results is not None:
             self.write(scan, results)
         self.display(scan, output_dir)

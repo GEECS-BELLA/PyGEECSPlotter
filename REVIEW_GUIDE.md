@@ -121,6 +121,12 @@ Each item was checked against the code on both branches.
 - **Summary file names** (`sfile_frame.summary_filename`): empty parts are dropped,
   so `Scan003_<diag>__Summary.txt` (main, empty label) and `..._None_...` become
   `Scan003_<diag>_Summary.txt`.
+- **`analyze_scan` labels** (`sfile_frame.combined_label`): `analysis_label` and
+  `extra_info_str` make one label. Result columns are
+  `'<diag> <column> <analysis_label> <extra_info_str>'`, the same in `self.data` and
+  the sfile, and the summary / controls file names carry both parts. On main the
+  in-memory columns used only `extra_info_str` and the sfile only `analysis_label`.
+  An `extra_info_str` equal to `analysis_label` is not repeated.
 - **Per-bin lineouts** (`displayers/_lineout_binning.py`, `align='snap'` default):
   main stacked lineouts by index, so shots with shifted axes were averaged
   misaligned without a warning. They are now re-registered on a common lattice;

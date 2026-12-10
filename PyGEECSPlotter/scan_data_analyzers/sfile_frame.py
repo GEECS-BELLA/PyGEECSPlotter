@@ -21,6 +21,19 @@ def summary_filename(scan, diagnostic=None, label=None):
     return '_'.join(parts + ['Summary.txt'])
 
 
+def combined_label(analysis_label=None, extra_info_str=None, sep=' '):
+    """
+    The one label ``analyze_scan`` uses for column names (``sep=' '``) and
+    file names (``sep='_'``): the non-empty parts of ``analysis_label`` and
+    ``extra_info_str``. An ``extra_info_str`` equal to ``analysis_label`` is
+    not repeated. ``''`` when both are empty.
+    """
+    parts = [str(p) for p in (analysis_label, extra_info_str) if p not in (None, '')]
+    if len(parts) == 2 and parts[0] == parts[1]:
+        parts = parts[:1]
+    return sep.join(parts)
+
+
 def provenance_filename(scan, diagnostic=None, label=None):
     """``summary_filename`` with ``_provenance.json`` in place of ``_Summary.txt``."""
     return summary_filename(scan, diagnostic, label)[:-len('Summary.txt')] + 'provenance.json'
@@ -49,7 +62,8 @@ def rename_result_columns(results, diagnostic=None, analysis_label=None):
     """
     Keep the numeric columns of a per-shot results frame and name them
     ``'<diagnostic> <column> <analysis_label>'`` (``scan`` / ``Shotnumber``
-    unchanged). The same names are used in memory and in the sfile.
+    unchanged). The same names are used in memory and in the sfile;
+    ``analyze_scan`` passes ``combined_label(analysis_label, extra_info_str)``.
     """
     results = results.select_dtypes(include=[np.number, 'bool'])
     if not diagnostic and not analysis_label:

@@ -31,7 +31,8 @@ from PyGEECSPlotter.scan_data_analyzers.filters import Filter, combined_mask, su
 from PyGEECSPlotter.scan_data_analyzers.sfile_frame import (
     apply_column_math, apply_search_replace, drop_incomplete_rows, merge_results,
     load_controls, parse_column_math_from_lv_controls, parse_search_replace_from_lv_controls,
-    rename_result_columns, search_replace_text, summary_filename, provenance_filename)
+    rename_result_columns, search_replace_text, summary_filename, provenance_filename,
+    combined_label)
 from PyGEECSPlotter.analyzers.multi_diagnostic_analyzer import MultiDiagnosticAnalyzer
 
 import PyGEECSPlotter.utils.plotting as gplt
@@ -1175,13 +1176,16 @@ class ScanDataAnalyzer:
         write_columns_to_sfile : bool, optional
             If True, overwrite ``self.sfilename`` with the new columns merged
             in, and write a standalone summary file
-            (``Scan{scan:03d}_{diagnostic}[_{analysis_label}]_Summary.txt``)
+            (``Scan{scan:03d}_{diagnostic}[_{analysis_label}][_{extra_info_str}]_Summary.txt``)
             under the scan's analysis dir. The columns are merged into
             ``self.data`` either way, so this only controls whether anything
             on disk is touched.
         extra_info_str : str, optional
-            Extra tag inserted into the summary filename (and appended to the
-            merged sfile column names, same as ``analysis_label``).
+            Extra tag added after ``analysis_label``. The two make one label
+            (see ``sfile_frame.combined_label``), used for the result column
+            names (``'<diagnostic> <column> <analysis_label> <extra_info_str>'``,
+            the same in ``self.data`` and the sfile) and, joined with ``_``,
+            in the summary and controls file names.
         parallel : bool, optional
             True (default): load and analyse shots in a thread pool (and
             write their analysed files there); display / write_displayed and
@@ -1337,7 +1341,10 @@ class ScanDataAnalyzer:
             # Merge into self.data unconditionally, so the new columns are on
             # active_data and plottable immediately — whether or not anything
             # is written to disk.
-            renamed_df = self._rename_add_columns(add_columns_df, diag_str, extra_info_str)
+            # one label for memory, sfile and file names (column names joined by
+            # spaces, file names by underscores)
+            label = combined_label(analysis_label, extra_info_str)
+            renamed_df = self._rename_add_columns(add_columns_df, diag_str, label)
             self.last_merged_columns = [
                 c for c in renamed_df.columns if c not in ('scan', 'Shotnumber')
             ]
@@ -1347,7 +1354,7 @@ class ScanDataAnalyzer:
                 if analysis_dir is None:
                     analysis_dir = self.get_scan_data_analysis_dir(make_dir=True)
                 controls_path = os.path.join(
-                    analysis_dir, '%s analyzer_controls %s.txt' % (diag_str, analysis_label)
+                    analysis_dir, '%s analyzer_controls %s.txt' % (diag_str, label)
                 )
                 write_controls_from_python(controls_path, analyzer.analyzer_dict)
 
@@ -1355,7 +1362,8 @@ class ScanDataAnalyzer:
                     add_columns_df,
                     diag_str,
                     overwrite_columns=overwrite_columns,
-                    analysis_label=analysis_label,
+                    analysis_label=label,
+                    summary_label=combined_label(analysis_label, extra_info_str, sep='_'),
                     keep_unanalysed=keep_unanalysed,
                     provenance=analysis_provenance(analyzer, self, extra={'source': 'analyze_scan'}),
                     summary_name=getattr(analyzer, 'summary_name', None),
