@@ -509,7 +509,12 @@ class ScanDataAnalyzer:
         deviations (1.4826 x median absolute deviation) from the median of
         their bin (``per_bin=True``) or of the whole scan. A named rule
         (default ``'outliers: <column>'``), computed over all shots, so it
-        doesn't depend on the other filters. NaN values are dropped.
+        doesn't depend on the other filters.
+
+        Where a group's MAD is 0 (more than half its shots share one value),
+        sigma falls back to 1.2533 x the mean absolute deviation from the
+        median; if that is 0 too, the whole group is kept. Shots with no bin
+        (NaN ``temp Bin number``) are kept. NaN values are dropped.
         """
         self._check_column(column)
 
@@ -518,8 +523,12 @@ class ScanDataAnalyzer:
             groups = data['temp Bin number'] if per_bin else pd.Series(0, index=data.index)
             median = values.groupby(groups).transform('median')
             deviation = (values - median).abs()
-            mad = deviation.groupby(groups).transform('median') * 1.4826
-            return (deviation <= n_sigma * mad).to_numpy()
+            by_group = deviation.groupby(groups)
+            sigma = by_group.transform('median') * 1.4826
+            sigma = sigma.where(sigma > 0, by_group.transform('mean') * 1.2533)
+            # sigma is NaN for shots with no bin: no reference to compare to, keep them
+            keep = (deviation <= n_sigma * sigma) | (sigma == 0) | sigma.isna()
+            return (keep & values.notna()).to_numpy()
 
         within_n_sigma.__name__ = (f'{column} within {n_sigma:g} sigma of its '
                                    f"{'bin' if per_bin else 'scan'} median")
