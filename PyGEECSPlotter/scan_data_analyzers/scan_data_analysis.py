@@ -266,8 +266,8 @@ class ScanDataAnalyzer:
     def filter(self, column, low=None, high=None, exclusive=False, name=None):
         """
         Keep shots with ``low <= column <= high`` (bounds inclusive; either
-        may be None for a one-sided cut). NaNs are dropped. ``exclusive=True``
-        keeps the shots outside the range instead.
+        may be None for a one-sided cut). ``exclusive=True`` keeps the shots
+        outside the range instead. Either way, NaN values are dropped.
 
         Rules combine with AND. ``name`` (default: the column) identifies the
         rule for ``remove_filter``; adding a rule with an existing name
@@ -278,7 +278,8 @@ class ScanDataAnalyzer:
                                 exclusive=exclusive))
 
     def filter_values(self, column, values, exclusive=False, name=None):
-        """Keep shots whose ``column`` value is in ``values`` (or not, with ``exclusive=True``)."""
+        """Keep shots whose ``column`` value is in ``values`` (or not, with
+        ``exclusive=True``). Either way, NaN values are dropped."""
         self._check_column(column)
         self._add_filter(Filter(name or f'{column} values', 'values', column=column,
                                 values=np.asarray(values), exclusive=exclusive))
@@ -315,7 +316,8 @@ class ScanDataAnalyzer:
         """
         ``with scan.temporary_filter(col, lo, hi): ...`` applies a range
         filter inside the block and restores the previous filters on exit,
-        even on error.
+        even on error. Same rule as ``filter``: NaN values are dropped, also
+        with ``exclusive=True``.
         """
         saved = dict(self._filters)
         try:
