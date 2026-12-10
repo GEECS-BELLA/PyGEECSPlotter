@@ -10,17 +10,12 @@ from PyGEECSPlotter.analyzers.diagnostic_analyzer import DiagnosticAnalyzer
 
 
 def _is_input_list(obj):
-    """True for a non-empty list / tuple of (name, ext) string pairs (the old first argument)."""
+    """True for a non-empty list / tuple of (name, ext) pairs (the old first
+    argument): ``name`` a str, ``ext`` a str or None. Sub-analyzers never look
+    like this, so it identifies the old argument order."""
     return (isinstance(obj, (list, tuple)) and len(obj) > 0
-            and all(isinstance(x, (list, tuple)) and len(x) == 2
-                    and all(isinstance(v, str) for v in x) for x in obj))
-
-
-def _is_analyzer_collection(obj):
-    """True for a list / tuple / dict of DiagnosticAnalyzer (the old second argument)."""
-    items = obj.values() if isinstance(obj, dict) else obj
-    return (isinstance(obj, (list, tuple, dict)) and len(obj) > 0
-            and all(isinstance(x, DiagnosticAnalyzer) for x in items))
+            and all(isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[0], str)
+                    and (x[1] is None or isinstance(x[1], str)) for x in obj))
 
 
 class MultiDiagnosticAnalyzer(DiagnosticAnalyzer):
@@ -68,11 +63,12 @@ class MultiDiagnosticAnalyzer(DiagnosticAnalyzer):
         analyzer_dict: Optional[Dict[str, Any]] = None,
         display_dict: Optional[Dict[str, Any]] = None,
     ):
-        if _is_input_list(sub_analyzers) and _is_analyzer_collection(inputs):
+        if _is_input_list(sub_analyzers):
             warnings.warn("MultiDiagnosticAnalyzer(inputs, sub_analyzers) is the old argument "
                           "order; use MultiDiagnosticAnalyzer(sub_analyzers, inputs=...).",
                           DeprecationWarning, stacklevel=2)
-            sub_analyzers, inputs = inputs, sub_analyzers
+            # the old signature allowed no sub-analyzers
+            sub_analyzers, inputs = (inputs if inputs is not None else []), sub_analyzers
         super().__init__(
             diagnostic=None,
             file_ext=None,

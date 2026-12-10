@@ -15,7 +15,7 @@ import inspect
 import concurrent.futures
 import warnings
 import pandas as pd
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tqdm import tqdm
 
@@ -1247,18 +1247,22 @@ class ScanDataAnalyzer:
         else:
             shots = self._iter_shots(analyzer, bg=bg)
 
-        for context, data, results, aux in shots:
-            rows.append({'scan': int(context['scan']), 'Shotnumber': int(context['Shotnumber']), **results})
-            if parallel and write_analyzed and analysis_dir is None and data is not None:
-                # written in the worker; still record the first shot's dir
-                # as the default for the scan-level files
-                analysis_dir = self._shot_analysis_dir(int(context['scan']))
-            analysis_dir = self._apply_shot_side_effects(
-                analyzer, context, data, results, aux, analysis_dir,
-                display_data=display_data, write_analyzed=write_analyzed and not parallel,
-                write_lineouts=write_lineouts and not parallel, write_displayed=write_displayed,
-                close_displayed=close_displayed,
-            )
+        # closing(): if this loop raises (e.g. in display_data), the parallel
+        # generator's cleanup runs now, cancelling shots not yet started
+        with closing(shots):
+            for context, data, results, aux in shots:
+                rows.append({'scan': int(context['scan']), 'Shotnumber': int(context['Shotnumber']),
+                             **results})
+                if parallel and write_analyzed and analysis_dir is None and data is not None:
+                    # written in the worker; still record the first shot's dir
+                    # as the default for the scan-level files
+                    analysis_dir = self._shot_analysis_dir(int(context['scan']))
+                analysis_dir = self._apply_shot_side_effects(
+                    analyzer, context, data, results, aux, analysis_dir,
+                    display_data=display_data, write_analyzed=write_analyzed and not parallel,
+                    write_lineouts=write_lineouts and not parallel, write_displayed=write_displayed,
+                    close_displayed=close_displayed,
+                )
 
         return self._finish_analyze_scan(
             rows, analyzer, analysis_dir, write_columns_to_sfile=write_columns_to_sfile,

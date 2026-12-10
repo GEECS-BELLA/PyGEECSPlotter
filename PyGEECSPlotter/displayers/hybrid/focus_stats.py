@@ -1,5 +1,6 @@
 import re
 import warnings
+from contextlib import closing
 from typing import Optional, Dict, Any, Iterable
 
 import numpy as np
@@ -162,19 +163,21 @@ class FocusStatsDisplayer(ScanDisplayer):
             return context, (data, norm_data), results, aux
 
         records, index, curves = [], [], []
-        for context, (data, norm_data), results, _ in scan._iter_shots_parallel(
-                self.analyzer, bg=self.bg, max_workers=self.max_workers, process=process):
-            if data is None or norm_data is None:
-                continue
-            raw, transmission = _focus.shot_energy(context, self.energy_col,
-                                                   self.transmission_col, self.energy_scale)
-            norm_data = np.asarray(norm_data, dtype=float)
-            stats = _focus.shot_focus_stats(self.analyzer, data, results, norm_data,
-                                            raw*transmission, self.pulse_fwhm_fs,
-                                            self.wavelength_um)
-            curves.append(_focus.encircled_energy(self.analyzer, norm_data, np.shape(data), stats))
-            records.append(stats)
-            index.append(context.get('Shotnumber', len(index)))
+        shot_iter = scan._iter_shots_parallel(self.analyzer, bg=self.bg,
+                                              max_workers=self.max_workers, process=process)
+        with closing(shot_iter):     # stop the workers if this loop raises
+            for context, (data, norm_data), results, _ in shot_iter:
+                if data is None or norm_data is None:
+                    continue
+                raw, transmission = _focus.shot_energy(context, self.energy_col,
+                                                       self.transmission_col, self.energy_scale)
+                norm_data = np.asarray(norm_data, dtype=float)
+                stats = _focus.shot_focus_stats(self.analyzer, data, results, norm_data,
+                                                raw*transmission, self.pulse_fwhm_fs,
+                                                self.wavelength_um)
+                curves.append(_focus.encircled_energy(self.analyzer, norm_data, np.shape(data), stats))
+                records.append(stats)
+                index.append(context.get('Shotnumber', len(index)))
         shots = pd.DataFrame(records, index=pd.Index(index, name='Shotnumber'))
         return shots, curves
 

@@ -77,7 +77,7 @@ Each item was checked against the code on both branches.
   (`analyzers/multi_diagnostic_analyzer.py`): `(inputs, sub_analyzers=None, ...)`
   becomes `(sub_analyzers, inputs=None, ...)`. `inputs` is now derived from the
   sub-analyzers. Old positional calls `(inputs, sub_analyzers)` are detected and still
-  work, with a `DeprecationWarning`.
+  work (including calls with only `inputs`), with a `DeprecationWarning`.
 - **`MultiDiagnosticAlignment.__init__`** (`displayers/hybrid/`):
   `(diagnostic_dicts, analyzer=None, ..., alignment_name=None)` becomes
   `(analyzer, shot_selector='first', bg=None, ...)`, taking an `AlignmentReader`
@@ -254,13 +254,13 @@ Paths are relative to `PyGEECSPlotter/`.
 
 ## 5. Suggested review order
 
-1. **`scan_data_analyzers/scan_data_analysis.py`** (1,696 lines) with `filters.py`
+1. **`scan_data_analyzers/scan_data_analysis.py`** (1,708 lines) with `filters.py`
    (112) and `sfile_frame.py` (360). This is the core: `_iter_shots`,
    `_iter_shots_parallel`, `analyze_scan`, `_finish_analyze_scan` and
    `merge_data_frame_to_sfile`. Highest risk: thread safety, `keep_unanalysed`
    merges, and the file lock.
 2. **`analyzers/diagnostic_analyzer.py`** (192) and
-   **`multi_diagnostic_analyzer.py`** (192): the per-shot contract.
+   **`multi_diagnostic_analyzer.py`** (188): the per-shot contract.
 3. **`_legacy.py`**, **`utils/__init__.py`** and **`utils/general.py`**: the
    compatibility layer.
 4. **`analyzers/image_analysis.py`** (613) with **`utils/analysis_2d_utils.py`** (890)
