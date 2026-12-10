@@ -243,6 +243,9 @@ a drive letter.
   `LineoutWaterfall`, `ShotSelectionGrid`) in the matching `displayers/`
   folder, then import it and add it to `__all__` in `displayers/__init__.py`.
 
+Using Claude Code? `claude/` has skills for using and developing this
+library; see `claude/README.md`.
+
 ## Upgrading from 0.0.x
 
 Modules moved into subpackages in 0.1.0. The old flat import paths
