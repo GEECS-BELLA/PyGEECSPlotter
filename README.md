@@ -15,8 +15,6 @@ pip install -e .              # from this directory
 pip install -e .[live]        # + nptdms, for LiveShotWatcher (reads the scan's .tdms)
 ```
 
-or create a conda environment with `conda env create -f environment.yml`.
-
 Optional extras, installed separately:
 
 - **Magnetic spectrometer / e-beam profile** analyzers (`analyzers/magspec/`)
@@ -244,6 +242,9 @@ a drive letter.
 - **Displayer**: subclass the family member closest to what you need (e.g.
   `LineoutWaterfall`, `ShotSelectionGrid`) in the matching `displayers/`
   folder, then import it and add it to `__all__` in `displayers/__init__.py`.
+
+Using Claude Code? `claude/` has skills for using and developing this
+library; see `claude/README.md`.
 
 ## Upgrading from 0.0.x
 
