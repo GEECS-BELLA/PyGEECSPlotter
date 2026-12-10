@@ -117,7 +117,7 @@ class MagSpecAllEReader(DataReader):
     load : str
         ``'image'``, ``'spec'``, ``'div'`` or ``'all'``.
     diagnostic : str
-        The analyzer's ``output_diagnostic`` (default ``'MagSpecAllE'``).
+        The analyzer's ``output_diagnostic`` (default ``'py-magspec'``, as the analyzer).
         ``'allE'`` reads the MATLAB outputs (older same-folder layout).
     analyzer_dict : dict, optional
         ``roi`` / ``momentum_grid`` as for ``MagSpecAllEAnalyzer`` -- defines
@@ -145,9 +145,9 @@ class MagSpecAllEReader(DataReader):
     The angle axis is the fixed 256-point [-1.3, 1.3] mrad axis.
     """
 
-    def __init__(self, load='image', diagnostic='MagSpecAllE', analyzer_dict=None,
+    def __init__(self, load='image', diagnostic='py-magspec', analyzer_dict=None,
                  display_dict=None, output_diagnostic=None, analysis_label='',
-                 xray_diagnostic=None, ebeam_diagnostic='CAM-TEA-EBeam_ProfileA'):
+                 xray_diagnostic=None, ebeam_diagnostic='py-ebeam'):
         if load not in _MODES:
             raise ValueError(f"load must be one of {sorted(_MODES)}, got {load!r}")
         if output_diagnostic is None:

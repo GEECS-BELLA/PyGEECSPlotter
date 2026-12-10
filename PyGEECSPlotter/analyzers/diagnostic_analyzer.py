@@ -21,16 +21,16 @@ class DiagnosticAnalyzer:
         Load a single shot's raw data from disk. The default reads GEECS
         ``.png`` images and ``.txt`` tables (see ``load_data``).
 
-    ``analyze_data(data, *, bg=None, context=None) -> (data, results, aux)``
+    ``analyze_data(data, bg=None, context=None) -> (data, results, aux)``
         Process one shot. ``results`` is a dict of scalars to be added to the
         sfile. ``aux`` is a dict of auxiliary per-shot outputs (e.g. lineouts)
         that the caller may write to disk.
 
-    ``display_data(data, *, return_dict=None, title=None, fig=None, ax=None)
+    ``display_data(data, return_dict=None, title=None, fig=None, ax=None)
         -> (fig, ax)``
         Render a per-shot figure.
 
-    ``write_analyzed_data(data, analysis_dir, scan, shot_num, *, context=None)``
+    ``write_analyzed_data(data, analysis_dir, scan, shot_num, context=None)``
         Write the analyzed shot data (typically an image or array) to disk
         under ``analysis_dir``.
 

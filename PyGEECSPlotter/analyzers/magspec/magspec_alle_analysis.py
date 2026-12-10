@@ -91,8 +91,8 @@ class MagSpecAllEAnalyzer(MultiDiagnosticAnalyzer):
     ebeam_diagnostic : str or None
         Folder under ``analysis/ScanNNN/`` holding saved EBeam-profile
         outputs, for the left panel of the infoE figure. The default
-        ``'CAM-TEA-EBeam_ProfileA'`` is where both MATLAB and
-        ``EBeamProfileAnalyzer`` write them. None, or missing files, leaves
+        ``'py-ebeam'`` is where ``EBeamProfileAnalyzer`` writes them; MATLAB
+        writes ``'CAM-TEA-EBeam_ProfileA'``. None, or missing files, leaves
         that panel blank.
     xray_diagnostic : str or None
         Folder under ``analysis/ScanNNN/`` for the extra per-shot infoE
