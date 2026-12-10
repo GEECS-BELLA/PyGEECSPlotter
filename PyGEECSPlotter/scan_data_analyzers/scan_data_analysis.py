@@ -15,7 +15,7 @@ import inspect
 import concurrent.futures
 import warnings
 import pandas as pd
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tqdm import tqdm
 
@@ -31,7 +31,8 @@ from PyGEECSPlotter.scan_data_analyzers.filters import Filter, combined_mask, su
 from PyGEECSPlotter.scan_data_analyzers.sfile_frame import (
     apply_column_math, apply_search_replace, drop_incomplete_rows, merge_results,
     load_controls, parse_column_math_from_lv_controls, parse_search_replace_from_lv_controls,
-    rename_result_columns, search_replace_text, summary_filename, provenance_filename)
+    rename_result_columns, search_replace_text, summary_filename, provenance_filename,
+    combined_label)
 from PyGEECSPlotter.analyzers.multi_diagnostic_analyzer import MultiDiagnosticAnalyzer
 
 import PyGEECSPlotter.utils.plotting as gplt
@@ -266,8 +267,8 @@ class ScanDataAnalyzer:
     def filter(self, column, low=None, high=None, exclusive=False, name=None):
         """
         Keep shots with ``low <= column <= high`` (bounds inclusive; either
-        may be None for a one-sided cut). NaNs are dropped. ``exclusive=True``
-        keeps the shots outside the range instead.
+        may be None for a one-sided cut). ``exclusive=True`` keeps the shots
+        outside the range instead. Either way, NaN values are dropped.
 
         Rules combine with AND. ``name`` (default: the column) identifies the
         rule for ``remove_filter``; adding a rule with an existing name
@@ -278,7 +279,8 @@ class ScanDataAnalyzer:
                                 exclusive=exclusive))
 
     def filter_values(self, column, values, exclusive=False, name=None):
-        """Keep shots whose ``column`` value is in ``values`` (or not, with ``exclusive=True``)."""
+        """Keep shots whose ``column`` value is in ``values`` (or not, with
+        ``exclusive=True``). Either way, NaN values are dropped."""
         self._check_column(column)
         self._add_filter(Filter(name or f'{column} values', 'values', column=column,
                                 values=np.asarray(values), exclusive=exclusive))
@@ -315,7 +317,8 @@ class ScanDataAnalyzer:
         """
         ``with scan.temporary_filter(col, lo, hi): ...`` applies a range
         filter inside the block and restores the previous filters on exit,
-        even on error.
+        even on error. Same rule as ``filter``: NaN values are dropped, also
+        with ``exclusive=True``.
         """
         saved = dict(self._filters)
         try:
@@ -507,7 +510,12 @@ class ScanDataAnalyzer:
         deviations (1.4826 x median absolute deviation) from the median of
         their bin (``per_bin=True``) or of the whole scan. A named rule
         (default ``'outliers: <column>'``), computed over all shots, so it
-        doesn't depend on the other filters. NaN values are dropped.
+        doesn't depend on the other filters.
+
+        Where a group's MAD is 0 (more than half its shots share one value),
+        sigma falls back to 1.2533 x the mean absolute deviation from the
+        median; if that is 0 too, the whole group is kept. Shots with no bin
+        (NaN ``temp Bin number``) are kept. NaN values are dropped.
         """
         self._check_column(column)
 
@@ -516,8 +524,12 @@ class ScanDataAnalyzer:
             groups = data['temp Bin number'] if per_bin else pd.Series(0, index=data.index)
             median = values.groupby(groups).transform('median')
             deviation = (values - median).abs()
-            mad = deviation.groupby(groups).transform('median') * 1.4826
-            return (deviation <= n_sigma * mad).to_numpy()
+            by_group = deviation.groupby(groups)
+            sigma = by_group.transform('median') * 1.4826
+            sigma = sigma.where(sigma > 0, by_group.transform('mean') * 1.2533)
+            # sigma is NaN for shots with no bin: no reference to compare to, keep them
+            keep = (deviation <= n_sigma * sigma) | (sigma == 0) | sigma.isna()
+            return (keep & values.notna()).to_numpy()
 
         within_n_sigma.__name__ = (f'{column} within {n_sigma:g} sigma of its '
                                    f"{'bin' if per_bin else 'scan'} median")
@@ -563,12 +575,12 @@ class ScanDataAnalyzer:
             self.aborted = True
 
         else:
-            scan_parameter, scan = get_scan_parameter(self.top_dir, sfile_data)
+            scan_parameter_full, scan = get_scan_parameter(self.top_dir, sfile_data,
+                                                           full_name=True)
             if self.scan is not None and int(scan) not in (0, self.scan):
                 warnings.warn(f"{os.path.basename(self.sfilename)} records scan {int(scan)}, "
                               f"not {self.scan}; using {int(scan)}.", stacklevel=2)
             self.scan = scan
-            self.scan_parameter = scan_parameter
 
             self.data = sfile_data.copy()
             self._init_mask()
@@ -580,6 +592,10 @@ class ScanDataAnalyzer:
                               f"one column ({shared}); those columns keep their device names.",
                               stacklevel=2)
             self.data = self.data.rename(columns=names)
+            # the scanned column's loaded name: its alias, or its device name if
+            # the alias is shared with another column
+            self.scan_parameter = names.get(scan_parameter_full,
+                                            get_parameter_alias(scan_parameter_full))
 
             self.data['temp Bin number'] = self.data['Bin #']
 
@@ -1062,17 +1078,24 @@ class ScanDataAnalyzer:
         """
         Thread-parallel counterpart of ``_iter_shots``.
 
-        Submits ``self._process_row(analyzer, bg, row)`` for every row up
-        front to a ``ThreadPoolExecutor``, then yields the results in the
-        same order ``_iter_shots`` would (i.e. ``rows``' original order —
-        the row order of ``active_data``/``rows``, *not* completion order),
-        so downstream output (``add_columns_df`` row order, per-shot
-        display/write side effects) is identical to the serial path.
+        Runs ``self._process_row(analyzer, bg, row)`` in a
+        ``ThreadPoolExecutor``, in batches of ``2 * workers`` rows, and yields
+        the results in the same order ``_iter_shots`` would (``rows``' order,
+        *not* completion order), so downstream output (``add_columns_df`` row
+        order, per-shot display/write side effects) is identical to the
+        serial path.
+
+        The next batch is submitted before the current one is handed out, so
+        the workers stay busy while the caller displays / merges. Memory is
+        bounded: at most two batches of shots' data are held, however long
+        the scan. If a shot raises, or the caller stops early, the shots not
+        yet started in those two batches are cancelled (shots already running
+        finish) and no later batch starts.
 
         Parameters, yields — same as ``_iter_shots``, plus:
 
         max_workers : int, optional
-            Forwarded to ``ThreadPoolExecutor``.
+            Forwarded to ``ThreadPoolExecutor`` (its default when None).
         process : callable, optional
             ``process(row) -> (context, data, results, aux)`` run in the
             worker thread instead of ``_process_row`` (e.g. to also write
@@ -1086,24 +1109,40 @@ class ScanDataAnalyzer:
         # change under us mid-analysis since nothing here mutates self.data.
         row_list = [row for _, row in rows.iterrows()]
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = [executor.submit(process, row) for row in row_list]
-
-            # Yield in submission order as each result becomes ready, so the
-            # caller's main-thread display/write work overlaps with the
-            # workers still analysing later shots. The bar tracks shots
-            # consumed by the caller (i.e. including its side effects).
-            # .result() re-raises any exception from that shot's thread.
-            progress = tqdm(total=len(futures)) if show_progress else None
-            try:
-                for future in futures:
-                    result = future.result()
-                    yield result
-                    if progress is not None:
-                        progress.update(1)
-            finally:
-                if progress is not None:
-                    progress.close()
+        # ThreadPoolExecutor's own default when max_workers is None.
+        workers = max_workers or min(32, (os.cpu_count() or 1) + 4)
+        batch = 2 * workers
+        batches = [row_list[i:i + batch] for i in range(0, len(row_list), batch)]
+        # Once the minimum Python is >= 3.14, executor.map(process, row_list,
+        # buffersize=2 * batch) does much the same (bounded, ordered).
+        progress = tqdm(total=len(row_list)) if show_progress else None
+        current, ahead = [], []
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+                def submit(batch_rows):
+                    return [executor.submit(process, row) for row in batch_rows]
+                try:
+                    ahead = submit(batches[0]) if batches else []
+                    for i in range(len(batches)):
+                        # Submit the next batch before handing out this one, so
+                        # the workers stay busy while the caller works.
+                        current = ahead
+                        ahead = submit(batches[i + 1]) if i + 1 < len(batches) else []
+                        # Yield in row order as each result is ready.
+                        # .result() re-raises that shot's exception.
+                        for future in current:
+                            yield future.result()
+                            if progress is not None:
+                                progress.update(1)
+                        current = []      # free this batch's results
+                finally:
+                    # On an error or early stop: drop the shots not yet started
+                    # (a no-op for finished ones).
+                    for future in current + ahead:
+                        future.cancel()
+        finally:
+            if progress is not None:
+                progress.close()
 
     def analyze_scan(self, analyzer,
         bg=None,
@@ -1145,13 +1184,16 @@ class ScanDataAnalyzer:
         write_columns_to_sfile : bool, optional
             If True, overwrite ``self.sfilename`` with the new columns merged
             in, and write a standalone summary file
-            (``Scan{scan:03d}_{diagnostic}[_{analysis_label}]_Summary.txt``)
+            (``Scan{scan:03d}_{diagnostic}[_{analysis_label}][_{extra_info_str}]_Summary.txt``)
             under the scan's analysis dir. The columns are merged into
             ``self.data`` either way, so this only controls whether anything
             on disk is touched.
         extra_info_str : str, optional
-            Extra tag inserted into the summary filename (and appended to the
-            merged sfile column names, same as ``analysis_label``).
+            Extra tag added after ``analysis_label``. The two make one label
+            (see ``sfile_frame.combined_label``), used for the result column
+            names (``'<diagnostic> <column> <analysis_label> <extra_info_str>'``,
+            the same in ``self.data`` and the sfile) and, joined with ``_``,
+            in the summary and controls file names.
         parallel : bool, optional
             True (default): load and analyse shots in a thread pool (and
             write their analysed files there); display / write_displayed and
@@ -1205,18 +1247,22 @@ class ScanDataAnalyzer:
         else:
             shots = self._iter_shots(analyzer, bg=bg)
 
-        for context, data, results, aux in shots:
-            rows.append({'scan': int(context['scan']), 'Shotnumber': int(context['Shotnumber']), **results})
-            if parallel and write_analyzed and analysis_dir is None and data is not None:
-                # written in the worker; still record the first shot's dir
-                # as the default for the scan-level files
-                analysis_dir = self._shot_analysis_dir(int(context['scan']))
-            analysis_dir = self._apply_shot_side_effects(
-                analyzer, context, data, results, aux, analysis_dir,
-                display_data=display_data, write_analyzed=write_analyzed and not parallel,
-                write_lineouts=write_lineouts and not parallel, write_displayed=write_displayed,
-                close_displayed=close_displayed,
-            )
+        # closing(): if this loop raises (e.g. in display_data), the parallel
+        # generator's cleanup runs now, cancelling shots not yet started
+        with closing(shots):
+            for context, data, results, aux in shots:
+                rows.append({'scan': int(context['scan']), 'Shotnumber': int(context['Shotnumber']),
+                             **results})
+                if parallel and write_analyzed and analysis_dir is None and data is not None:
+                    # written in the worker; still record the first shot's dir
+                    # as the default for the scan-level files
+                    analysis_dir = self._shot_analysis_dir(int(context['scan']))
+                analysis_dir = self._apply_shot_side_effects(
+                    analyzer, context, data, results, aux, analysis_dir,
+                    display_data=display_data, write_analyzed=write_analyzed and not parallel,
+                    write_lineouts=write_lineouts and not parallel, write_displayed=write_displayed,
+                    close_displayed=close_displayed,
+                )
 
         return self._finish_analyze_scan(
             rows, analyzer, analysis_dir, write_columns_to_sfile=write_columns_to_sfile,
@@ -1307,7 +1353,10 @@ class ScanDataAnalyzer:
             # Merge into self.data unconditionally, so the new columns are on
             # active_data and plottable immediately — whether or not anything
             # is written to disk.
-            renamed_df = self._rename_add_columns(add_columns_df, diag_str, extra_info_str)
+            # one label for memory, sfile and file names (column names joined by
+            # spaces, file names by underscores)
+            label = combined_label(analysis_label, extra_info_str)
+            renamed_df = self._rename_add_columns(add_columns_df, diag_str, label)
             self.last_merged_columns = [
                 c for c in renamed_df.columns if c not in ('scan', 'Shotnumber')
             ]
@@ -1317,7 +1366,7 @@ class ScanDataAnalyzer:
                 if analysis_dir is None:
                     analysis_dir = self.get_scan_data_analysis_dir(make_dir=True)
                 controls_path = os.path.join(
-                    analysis_dir, '%s analyzer_controls %s.txt' % (diag_str, analysis_label)
+                    analysis_dir, '%s analyzer_controls %s.txt' % (diag_str, label)
                 )
                 write_controls_from_python(controls_path, analyzer.analyzer_dict)
 
@@ -1325,7 +1374,8 @@ class ScanDataAnalyzer:
                     add_columns_df,
                     diag_str,
                     overwrite_columns=overwrite_columns,
-                    analysis_label=analysis_label,
+                    analysis_label=label,
+                    summary_label=combined_label(analysis_label, extra_info_str, sep='_'),
                     keep_unanalysed=keep_unanalysed,
                     provenance=analysis_provenance(analyzer, self, extra={'source': 'analyze_scan'}),
                     summary_name=getattr(analyzer, 'summary_name', None),

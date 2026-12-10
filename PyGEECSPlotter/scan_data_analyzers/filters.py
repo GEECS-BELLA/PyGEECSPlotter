@@ -22,7 +22,8 @@ class Filter:
            'values' keep column in values
            'rows'   keep where func(data) is True (func returns a bool Series
                     or array aligned with data)
-    exclusive : invert the rule (keep what it would otherwise drop)
+    exclusive : invert the rule (keep what it would otherwise drop); a
+                'range' / 'values' rule still drops NaN values
     file_rule : added automatically for missing diagnostic files; kept by
                 ``clear_filters()`` unless asked otherwise
     """
@@ -37,25 +38,31 @@ class Filter:
     file_rule: bool = False
 
     def evaluate(self, data):
-        """Boolean ndarray (len(data)) of the rows this rule keeps."""
+        """Boolean ndarray (len(data)) of the rows this rule keeps.
+
+        A column rule ('range', 'values') never keeps a NaN value, with or
+        without ``exclusive``: the test is inverted first, then NaNs are
+        dropped. A 'rows' rule's function decides NaN handling itself."""
+        if self.kind == 'rows':
+            keep = np.asarray(self.func(data), dtype=bool)
+            if keep.shape != (len(data),):
+                raise ValueError(f"filter {self.name!r}: function returned shape {keep.shape}, "
+                                 f"expected ({len(data)},)")
+            return ~keep if self.exclusive else keep
+        col = data[self.column]
         if self.kind == 'range':
-            col = data[self.column]
             keep = np.ones(len(data), dtype=bool)
             if self.low is not None:
                 keep &= (col >= self.low).to_numpy()
             if self.high is not None:
                 keep &= (col <= self.high).to_numpy()
-            keep &= col.notna().to_numpy()
         elif self.kind == 'values':
-            keep = data[self.column].isin(np.asarray(self.values)).to_numpy()
-        elif self.kind == 'rows':
-            keep = np.asarray(self.func(data), dtype=bool)
-            if keep.shape != (len(data),):
-                raise ValueError(f"filter {self.name!r}: function returned shape {keep.shape}, "
-                                 f"expected ({len(data)},)")
+            keep = col.isin(np.asarray(self.values)).to_numpy()
         else:
             raise ValueError(f"unknown filter kind {self.kind!r}")
-        return ~keep if self.exclusive else keep
+        if self.exclusive:
+            keep = ~keep
+        return keep & col.notna().to_numpy()
 
     def describe(self):
         if self.kind == 'range':

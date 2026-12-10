@@ -3,9 +3,19 @@
 # from another (e.g. combining VIS + NIR spectra, or normalising an image
 # by a separate energy meter reading).
 
+import warnings
 from typing import Optional, Dict, Any, List, Tuple, Union
 
 from PyGEECSPlotter.analyzers.diagnostic_analyzer import DiagnosticAnalyzer
+
+
+def _is_input_list(obj):
+    """True for a non-empty list / tuple of (name, ext) pairs (the old first
+    argument): ``name`` a str, ``ext`` a str or None. Sub-analyzers never look
+    like this, so it identifies the old argument order."""
+    return (isinstance(obj, (list, tuple)) and len(obj) > 0
+            and all(isinstance(x, (list, tuple)) and len(x) == 2 and isinstance(x[0], str)
+                    and (x[1] is None or isinstance(x[1], str)) for x in obj))
 
 
 class MultiDiagnosticAnalyzer(DiagnosticAnalyzer):
@@ -38,6 +48,10 @@ class MultiDiagnosticAnalyzer(DiagnosticAnalyzer):
     - ``load_data`` is provided by default and delegates to each
       ``sub_analyzers[name].load_data(path)``. Override only if the
       multi analyzer needs cross-input information at load time.
+
+    The argument order changed to ``(sub_analyzers, inputs=None, ...)``. The
+    old order, ``(inputs, sub_analyzers, ...)`` with ``inputs`` as a list of
+    ``(name, ext)`` pairs, is still accepted with a ``DeprecationWarning``.
     """
 
     def __init__(
@@ -49,6 +63,12 @@ class MultiDiagnosticAnalyzer(DiagnosticAnalyzer):
         analyzer_dict: Optional[Dict[str, Any]] = None,
         display_dict: Optional[Dict[str, Any]] = None,
     ):
+        if _is_input_list(sub_analyzers):
+            warnings.warn("MultiDiagnosticAnalyzer(inputs, sub_analyzers) is the old argument "
+                          "order; use MultiDiagnosticAnalyzer(sub_analyzers, inputs=...).",
+                          DeprecationWarning, stacklevel=2)
+            # the old signature allowed no sub-analyzers
+            sub_analyzers, inputs = (inputs if inputs is not None else []), sub_analyzers
         super().__init__(
             diagnostic=None,
             file_ext=None,

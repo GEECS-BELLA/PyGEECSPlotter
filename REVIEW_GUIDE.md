@@ -75,8 +75,9 @@ Each item was checked against the code on both branches.
 
 - **`MultiDiagnosticAnalyzer.__init__`**
   (`analyzers/multi_diagnostic_analyzer.py`): `(inputs, sub_analyzers=None, ...)`
-  becomes `(sub_analyzers, inputs=None, ...)`. Positional callers break. `inputs` is
-  now derived from the sub-analyzers.
+  becomes `(sub_analyzers, inputs=None, ...)`. `inputs` is now derived from the
+  sub-analyzers. Old positional calls `(inputs, sub_analyzers)` are detected and still
+  work (including calls with only `inputs`), with a `DeprecationWarning`.
 - **`MultiDiagnosticAlignment.__init__`** (`displayers/hybrid/`):
   `(diagnostic_dicts, analyzer=None, ..., alignment_name=None)` becomes
   `(analyzer, shot_selector='first', bg=None, ...)`, taking an `AlignmentReader`
@@ -89,6 +90,11 @@ Each item was checked against the code on both branches.
   - `reset_filters()` keeps the missing-file rules; on main it re-included every row.
   - The legacy `filter_scan_data` / `filter_scan_data_by_array` keep their old
     semantics: strict bounds, and calls stack.
+  - A column rule (`filter`, `filter_values`) never keeps NaN, including with
+    `exclusive=True`.
+  - `filter_outliers` uses median ± n·1.4826·MAD per bin. Where MAD is 0 it falls
+    back to 1.2533 × the mean absolute deviation, and keeps the group if that is 0
+    too. Shots with no bin are kept.
 - **Live-analysis classes** (`scan_data_analyzers/live_analysis.py`):
   `DirectoryWatcherSFile`, `DirectoryWatcherSFileTester` and `SFileReanalyzer` are now
   thin subclasses of the polling `ScanWatcher`. The watchdog methods `on_created` and
@@ -104,7 +110,10 @@ Each item was checked against the code on both branches.
 
 ### Changed defaults and behaviour
 
-- **`analyze_scan(parallel=True)`:** shots are loaded and analysed in a thread pool.
+- **`analyze_scan(parallel=True)`:** shots are loaded and analysed in a thread pool,
+  in batches of 2 × workers, with the next batch submitted while the current one is
+  handed out. At most two batches of results are held at a time, and an error stops
+  the scan after those two batches.
   Display, `write_displayed` and the merge stay on the main thread in row order.
   `thread_safe = False` analyzers (`WavefrontAnalyzer`) raise unless you pass
   `parallel=False`. Custom analyzers with shared mutable state need checking.
@@ -121,6 +130,12 @@ Each item was checked against the code on both branches.
 - **Summary file names** (`sfile_frame.summary_filename`): empty parts are dropped,
   so `Scan003_<diag>__Summary.txt` (main, empty label) and `..._None_...` become
   `Scan003_<diag>_Summary.txt`.
+- **`analyze_scan` labels** (`sfile_frame.combined_label`): `analysis_label` and
+  `extra_info_str` make one label. Result columns are
+  `'<diag> <column> <analysis_label> <extra_info_str>'`, the same in `self.data` and
+  the sfile, and the summary / controls file names carry both parts. On main the
+  in-memory columns used only `extra_info_str` and the sfile only `analysis_label`.
+  An `extra_info_str` equal to `analysis_label` is not repeated.
 - **Per-bin lineouts** (`displayers/_lineout_binning.py`, `align='snap'` default):
   main stacked lineouts by index, so shots with shifted axes were averaged
   misaligned without a warning. They are now re-registered on a common lattice;
@@ -161,7 +176,8 @@ Each item was checked against the code on both branches.
   longer used.
 - **`environment.yml`:** a 177-line pinned export becomes a minimal conda-forge file.
 - **WaveKit:** the vendored SDK is removed. `WavefrontAnalyzer` loads `wavekit_py`
-  from `PYGEECS_WAVEKIT_PATH`.
+  from `PYGEECS_WAVEKIT_PATH`, which must be set (main's hardcoded shared-drive
+  default is gone).
 - **Private packages:**
   - magspec, e-beam profile and ICT analyzers need the private `pw_py_magspec`
     (`>= 0.3.0` for ICT);
@@ -238,21 +254,21 @@ Paths are relative to `PyGEECSPlotter/`.
 
 ## 5. Suggested review order
 
-1. **`scan_data_analyzers/scan_data_analysis.py`** (1,658 lines) with `filters.py`
-   (105) and `sfile_frame.py` (346). This is the core: `_iter_shots`,
+1. **`scan_data_analyzers/scan_data_analysis.py`** (1,708 lines) with `filters.py`
+   (112) and `sfile_frame.py` (360). This is the core: `_iter_shots`,
    `_iter_shots_parallel`, `analyze_scan`, `_finish_analyze_scan` and
    `merge_data_frame_to_sfile`. Highest risk: thread safety, `keep_unanalysed`
    merges, and the file lock.
 2. **`analyzers/diagnostic_analyzer.py`** (192) and
-   **`multi_diagnostic_analyzer.py`** (168): the per-shot contract.
+   **`multi_diagnostic_analyzer.py`** (188): the per-shot contract.
 3. **`_legacy.py`**, **`utils/__init__.py`** and **`utils/general.py`**: the
    compatibility layer.
-4. **`analyzers/image_analysis.py`** (613) with **`utils/analysis_2d_utils.py`** (891)
+4. **`analyzers/image_analysis.py`** (613) with **`utils/analysis_2d_utils.py`** (890)
    and **`analysis_1d_utils.py`** (488).
 5. **`displayers/scan_displayer.py`**, then one per family, e.g.
    `scalars/scalar_vs_parameter.py`, `lineouts/lineout_waterfall.py`,
    `images/image_grid.py`.
-6. **Online analysis**, if you run it: `live_analysis.py` (480),
+6. **Online analysis**, if you run it: `live_analysis.py` (479),
    `scan_classifier.py` (394), `live_shot_analysis.py` (1,238).
 
 **Skim or skip:**
@@ -288,8 +304,7 @@ Paths are relative to `PyGEECSPlotter/`.
   deprecated within this PR), the
   `DirectoryWatcherSFile*` / `SFileReanalyzer` aliases, and flat `ImageAnalyzer`
   keys.
-- **Hardcoded `N:\` paths:** `analyzers/wavefront_analysis.py` keeps one as the
-  `DEFAULT_WAVEKIT_PATH` default (overridable by env var; it was also on main). The
-  examples default `DATA_ROOT` to `N:\data`.
+- **Hardcoded `N:\` paths:** none in library code. The examples default
+  `DATA_ROOT` to `N:\data`.
 - **No regression tests:** the filter model, merge semantics and parallel path are
   the best candidates for a first `tests/` folder.

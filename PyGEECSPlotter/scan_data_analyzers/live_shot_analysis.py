@@ -1085,7 +1085,7 @@ class LiveShotWatcher:
                 scan.filter_rows(lambda d: d['Shotnumber'].astype(int).isin(todo).to_numpy(),
                                  name='live: remaining')
                 rest = scan.analyze_scan(
-                    self.analyzer, bg=job.bg(scan), analysis_label=label, extra_info_str=label,
+                    self.analyzer, bg=job.bg(scan), analysis_label=label,
                     write_analyzed=job.write_analyzed, write_lineouts=job.write_lineouts,
                     parallel=job.parallel, max_workers=self.max_workers,
                     column_prefix=job.column_prefix)

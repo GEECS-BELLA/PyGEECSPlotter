@@ -207,7 +207,13 @@ def alias_column_names(columns):
     counts = pd.Series(names).value_counts()
     return {c: n if counts[n] == 1 else get_parameter_no_alias(c) for c, n in zip(columns, names)}
 
-def get_scan_parameter(top_dir, sfile_data):
+def get_scan_parameter(top_dir, sfile_data, full_name=False):
+    """
+    ``(scan_parameter, scan)`` for the scan in ``sfile_data``, read from its
+    ScanInfo file ('Shotnumber' for a noscan). The parameter is its alias, or
+    with ``full_name=True`` the full sfile column name (``'<device var> Alias:
+    <alias>'``), which ``alias_column_names`` can map to the loaded column.
+    """
     scan = sfile_data['scan'][0]
     if scan == 0:
         return 'Shotnumber', 0
@@ -216,8 +222,9 @@ def get_scan_parameter(top_dir, sfile_data):
         with open(file_path, 'r') as f:
             lines = f.readlines()
         scan_parameter_full = scan_parameter_with_alias(lines[3].split('"')[1], sfile_data)
-        scan_parameter = get_parameter_alias(scan_parameter_full)
-        return scan_parameter, scan
+        if full_name:
+            return scan_parameter_full, scan
+        return get_parameter_alias(scan_parameter_full), scan
     
 def open_directory_in_explorer(path):
     """
