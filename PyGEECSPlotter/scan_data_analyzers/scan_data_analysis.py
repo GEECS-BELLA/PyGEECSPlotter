@@ -1062,17 +1062,22 @@ class ScanDataAnalyzer:
         """
         Thread-parallel counterpart of ``_iter_shots``.
 
-        Submits ``self._process_row(analyzer, bg, row)`` for every row up
-        front to a ``ThreadPoolExecutor``, then yields the results in the
-        same order ``_iter_shots`` would (i.e. ``rows``' original order —
-        the row order of ``active_data``/``rows``, *not* completion order),
-        so downstream output (``add_columns_df`` row order, per-shot
-        display/write side effects) is identical to the serial path.
+        Runs ``self._process_row(analyzer, bg, row)`` in a
+        ``ThreadPoolExecutor``, in batches of ``2 * workers`` rows, and yields
+        the results in the same order ``_iter_shots`` would (``rows``' order,
+        *not* completion order), so downstream output (``add_columns_df`` row
+        order, per-shot display/write side effects) is identical to the
+        serial path.
+
+        Batching bounds memory: at most one batch of shots' data is held,
+        however long the scan. If a shot raises, or the caller stops early,
+        the rest of that batch is cancelled (shots already running finish)
+        and no later batch starts.
 
         Parameters, yields — same as ``_iter_shots``, plus:
 
         max_workers : int, optional
-            Forwarded to ``ThreadPoolExecutor``.
+            Forwarded to ``ThreadPoolExecutor`` (its default when None).
         process : callable, optional
             ``process(row) -> (context, data, results, aux)`` run in the
             worker thread instead of ``_process_row`` (e.g. to also write
@@ -1086,24 +1091,34 @@ class ScanDataAnalyzer:
         # change under us mid-analysis since nothing here mutates self.data.
         row_list = [row for _, row in rows.iterrows()]
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = [executor.submit(process, row) for row in row_list]
-
-            # Yield in submission order as each result becomes ready, so the
-            # caller's main-thread display/write work overlaps with the
-            # workers still analysing later shots. The bar tracks shots
-            # consumed by the caller (i.e. including its side effects).
-            # .result() re-raises any exception from that shot's thread.
-            progress = tqdm(total=len(futures)) if show_progress else None
-            try:
-                for future in futures:
-                    result = future.result()
-                    yield result
-                    if progress is not None:
-                        progress.update(1)
-            finally:
-                if progress is not None:
-                    progress.close()
+        # ThreadPoolExecutor's own default when max_workers is None.
+        workers = max_workers or min(32, (os.cpu_count() or 1) + 4)
+        batch = 2 * workers
+        # Once the minimum Python is >= 3.14, executor.map(process, row_list,
+        # buffersize=batch) does the same (bounded, ordered, cancels on exit).
+        progress = tqdm(total=len(row_list)) if show_progress else None
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+                for start in range(0, len(row_list), batch):
+                    futures = [executor.submit(process, row)
+                               for row in row_list[start:start + batch]]
+                    try:
+                        # Yield in row order as each result is ready, so the
+                        # caller's display/write overlaps with the rest of the
+                        # batch. .result() re-raises that shot's exception.
+                        for future in futures:
+                            yield future.result()
+                            if progress is not None:
+                                progress.update(1)
+                    finally:
+                        # On an error or early stop: drop the shots not yet
+                        # started (a no-op for finished ones).
+                        for future in futures:
+                            future.cancel()
+                        futures.clear()   # free this batch before the next starts
+        finally:
+            if progress is not None:
+                progress.close()
 
     def analyze_scan(self, analyzer,
         bg=None,
