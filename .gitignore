@@ -1,5 +1,7 @@
-# Claude Code local state (worktrees, settings, skills) - not for the repo yet
+# Claude Code local state (worktrees, settings, local skills) and personal
+# instructions. Shared skills and an example CLAUDE.md live in claude/.
 .claude/
+/CLAUDE.md
 CLAUDE.local.md
 
 # Working example notebooks - local scratch, not for the repo
