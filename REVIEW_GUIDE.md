@@ -130,9 +130,10 @@ Each item was checked against the code on both branches.
 - **Incomplete sfile rows:** rows with no `scan` / `Shotnumber` are dropped at load,
   with a warning (`sfile_frame.drop_incomplete_rows`).
 - **Magspec output names:** `MagSpecAllEAnalyzer(output_diagnostic='py-magspec',
-  ebeam_diagnostic='py-ebeam')` and `MagSpecAllEReader(diagnostic='py-magspec')`.
+  ebeam_diagnostic='py-ebeam')`, `MagSpecAllEReader(diagnostic='py-magspec',
+  ebeam_diagnostic='py-ebeam')` and `EBeamProfileAnalyzer(output_diagnostic='py-ebeam')`.
   These were `'MagSpecAllE'` / `'CAM-TEA-EBeam_ProfileA'`. Outputs written under the
-  old names need the argument passed explicitly.
+  old names, including MATLAB's e-beam outputs, need the argument passed explicitly.
 - **`ImageAnalyzer`:** flat `analyzer_dict` keys raise a `FutureWarning`. Use
   `analyzer_dict['pipeline']`; `legacy_to_pipeline()` converts old dicts.
   `display_dict['origin']` is now configurable (default `'lower'`, as before).
@@ -290,10 +291,5 @@ Paths are relative to `PyGEECSPlotter/`.
 - **Hardcoded `N:\` paths:** `analyzers/wavefront_analysis.py` keeps one as the
   `DEFAULT_WAVEKIT_PATH` default (overridable by env var; it was also on main). The
   examples default `DATA_ROOT` to `N:\data`.
-- **Magspec e-beam default name:** `EBeamProfileAnalyzer` writes to
-  `CAM-TEA-EBeam_ProfileA` (the MATLAB name) and `MagSpecAllEReader` reads from it,
-  but `MagSpecAllEAnalyzer` / `MagSpecEBeamAnalyzer` default to `py-ebeam`. With
-  all defaults the infoE e-beam panel stays blank; pass `ebeam_diagnostic=`
-  explicitly. Default to be unified.
 - **No regression tests:** the filter model, merge semantics and parallel path are
   the best candidates for a first `tests/` folder.

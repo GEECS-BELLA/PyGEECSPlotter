@@ -48,10 +48,10 @@ class EBeamProfileAnalyzer(DiagnosticAnalyzer):
     diagnostic : str
         Camera name (default ``'CAM-TEA-EBeam_Profile'``).
     output_diagnostic : str
-        Output folder / column prefix. The default
-        ``'CAM-TEA-EBeam_ProfileA'`` is the name MATLAB uses, so its saved
-        outputs and these are interchangeable (``MagSpecAllEAnalyzer`` reads
-        them for infoE).
+        Output folder / column prefix (default ``'py-ebeam'``, the name
+        ``MagSpecAllEAnalyzer`` / ``MagSpecEBeamAnalyzer`` read for infoE).
+        Pass ``'CAM-TEA-EBeam_ProfileA'`` to write where MATLAB does; the
+        files are in the same format.
     analyzer_dict : dict, optional
         ``filter_position``: filter-wheel position to use instead of the
         sfile's ``Phosphor-FW`` column (a missing column raises rather
@@ -71,7 +71,7 @@ class EBeamProfileAnalyzer(DiagnosticAnalyzer):
     """
 
     def __init__(self, calib_dir, day, bg_dir=None, diagnostic='CAM-TEA-EBeam_Profile',
-                 output_diagnostic='CAM-TEA-EBeam_ProfileA', analyzer_dict=None,
+                 output_diagnostic='py-ebeam', analyzer_dict=None,
                  display_dict=None):
         super().__init__(diagnostic=diagnostic, file_ext='.png', analyzer_dict=analyzer_dict,
                          display_dict=display_dict, output_diagnostic=output_diagnostic,
@@ -146,7 +146,7 @@ class EBeamProfileAnalyzer(DiagnosticAnalyzer):
     def write_analyzed_data(self, data, analysis_dir, scan, shot_num, context=None):
         """``fBellaPhosSv`` outputs: integer-aC PNG (``'N aC/count'``) and
         the X / Y projection tables (mm, mrad, pC, pC/mrad) -- the same
-        files MATLAB writes to ``CAM-TEA-EBeam_ProfileA``."""
+        files MATLAB writes to ``CAM-TEA-EBeam_ProfileA``, in ``output_diagnostic``."""
         if data is None:
             return
         cal = self.calibration
