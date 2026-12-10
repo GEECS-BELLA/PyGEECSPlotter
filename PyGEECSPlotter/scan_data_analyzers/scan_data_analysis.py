@@ -574,12 +574,12 @@ class ScanDataAnalyzer:
             self.aborted = True
 
         else:
-            scan_parameter, scan = get_scan_parameter(self.top_dir, sfile_data)
+            scan_parameter_full, scan = get_scan_parameter(self.top_dir, sfile_data,
+                                                           full_name=True)
             if self.scan is not None and int(scan) not in (0, self.scan):
                 warnings.warn(f"{os.path.basename(self.sfilename)} records scan {int(scan)}, "
                               f"not {self.scan}; using {int(scan)}.", stacklevel=2)
             self.scan = scan
-            self.scan_parameter = scan_parameter
 
             self.data = sfile_data.copy()
             self._init_mask()
@@ -591,6 +591,10 @@ class ScanDataAnalyzer:
                               f"one column ({shared}); those columns keep their device names.",
                               stacklevel=2)
             self.data = self.data.rename(columns=names)
+            # the scanned column's loaded name: its alias, or its device name if
+            # the alias is shared with another column
+            self.scan_parameter = names.get(scan_parameter_full,
+                                            get_parameter_alias(scan_parameter_full))
 
             self.data['temp Bin number'] = self.data['Bin #']
 
