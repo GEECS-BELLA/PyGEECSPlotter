@@ -1085,10 +1085,12 @@ class ScanDataAnalyzer:
         order, per-shot display/write side effects) is identical to the
         serial path.
 
-        Batching bounds memory: at most one batch of shots' data is held,
-        however long the scan. If a shot raises, or the caller stops early,
-        the rest of that batch is cancelled (shots already running finish)
-        and no later batch starts.
+        The next batch is submitted before the current one is handed out, so
+        the workers stay busy while the caller displays / merges. Memory is
+        bounded: at most two batches of shots' data are held, however long
+        the scan. If a shot raises, or the caller stops early, the shots not
+        yet started in those two batches are cancelled (shots already running
+        finish) and no later batch starts.
 
         Parameters, yields — same as ``_iter_shots``, plus:
 
@@ -1110,28 +1112,34 @@ class ScanDataAnalyzer:
         # ThreadPoolExecutor's own default when max_workers is None.
         workers = max_workers or min(32, (os.cpu_count() or 1) + 4)
         batch = 2 * workers
+        batches = [row_list[i:i + batch] for i in range(0, len(row_list), batch)]
         # Once the minimum Python is >= 3.14, executor.map(process, row_list,
-        # buffersize=batch) does the same (bounded, ordered, cancels on exit).
+        # buffersize=2 * batch) does much the same (bounded, ordered).
         progress = tqdm(total=len(row_list)) if show_progress else None
+        current, ahead = [], []
         try:
             with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-                for start in range(0, len(row_list), batch):
-                    futures = [executor.submit(process, row)
-                               for row in row_list[start:start + batch]]
-                    try:
-                        # Yield in row order as each result is ready, so the
-                        # caller's display/write overlaps with the rest of the
-                        # batch. .result() re-raises that shot's exception.
-                        for future in futures:
+                def submit(batch_rows):
+                    return [executor.submit(process, row) for row in batch_rows]
+                try:
+                    ahead = submit(batches[0]) if batches else []
+                    for i in range(len(batches)):
+                        # Submit the next batch before handing out this one, so
+                        # the workers stay busy while the caller works.
+                        current = ahead
+                        ahead = submit(batches[i + 1]) if i + 1 < len(batches) else []
+                        # Yield in row order as each result is ready.
+                        # .result() re-raises that shot's exception.
+                        for future in current:
                             yield future.result()
                             if progress is not None:
                                 progress.update(1)
-                    finally:
-                        # On an error or early stop: drop the shots not yet
-                        # started (a no-op for finished ones).
-                        for future in futures:
-                            future.cancel()
-                        futures.clear()   # free this batch before the next starts
+                        current = []      # free this batch's results
+                finally:
+                    # On an error or early stop: drop the shots not yet started
+                    # (a no-op for finished ones).
+                    for future in current + ahead:
+                        future.cancel()
         finally:
             if progress is not None:
                 progress.close()

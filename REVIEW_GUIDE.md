@@ -111,8 +111,9 @@ Each item was checked against the code on both branches.
 ### Changed defaults and behaviour
 
 - **`analyze_scan(parallel=True)`:** shots are loaded and analysed in a thread pool,
-  in batches of 2 × workers, so at most one batch of results is held at a time and an
-  error stops the scan after the current batch.
+  in batches of 2 × workers, with the next batch submitted while the current one is
+  handed out. At most two batches of results are held at a time, and an error stops
+  the scan after those two batches.
   Display, `write_displayed` and the merge stay on the main thread in row order.
   `thread_safe = False` analyzers (`WavefrontAnalyzer`) raise unless you pass
   `parallel=False`. Custom analyzers with shared mutable state need checking.
