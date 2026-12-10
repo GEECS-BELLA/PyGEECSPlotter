@@ -15,8 +15,6 @@ pip install -e .              # from this directory
 pip install -e .[live]        # + nptdms, for LiveShotWatcher (reads the scan's .tdms)
 ```
 
-or create a conda environment with `conda env create -f environment.yml`.
-
 Optional extras, installed separately:
 
 - **Magnetic spectrometer / e-beam profile** analyzers (`analyzers/magspec/`)
