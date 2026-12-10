@@ -3,9 +3,24 @@
 # from another (e.g. combining VIS + NIR spectra, or normalising an image
 # by a separate energy meter reading).
 
+import warnings
 from typing import Optional, Dict, Any, List, Tuple, Union
 
 from PyGEECSPlotter.analyzers.diagnostic_analyzer import DiagnosticAnalyzer
+
+
+def _is_input_list(obj):
+    """True for a non-empty list / tuple of (name, ext) string pairs (the old first argument)."""
+    return (isinstance(obj, (list, tuple)) and len(obj) > 0
+            and all(isinstance(x, (list, tuple)) and len(x) == 2
+                    and all(isinstance(v, str) for v in x) for x in obj))
+
+
+def _is_analyzer_collection(obj):
+    """True for a list / tuple / dict of DiagnosticAnalyzer (the old second argument)."""
+    items = obj.values() if isinstance(obj, dict) else obj
+    return (isinstance(obj, (list, tuple, dict)) and len(obj) > 0
+            and all(isinstance(x, DiagnosticAnalyzer) for x in items))
 
 
 class MultiDiagnosticAnalyzer(DiagnosticAnalyzer):
@@ -38,6 +53,10 @@ class MultiDiagnosticAnalyzer(DiagnosticAnalyzer):
     - ``load_data`` is provided by default and delegates to each
       ``sub_analyzers[name].load_data(path)``. Override only if the
       multi analyzer needs cross-input information at load time.
+
+    The argument order changed to ``(sub_analyzers, inputs=None, ...)``. The
+    old order, ``(inputs, sub_analyzers, ...)`` with ``inputs`` as a list of
+    ``(name, ext)`` pairs, is still accepted with a ``DeprecationWarning``.
     """
 
     def __init__(
@@ -49,6 +68,11 @@ class MultiDiagnosticAnalyzer(DiagnosticAnalyzer):
         analyzer_dict: Optional[Dict[str, Any]] = None,
         display_dict: Optional[Dict[str, Any]] = None,
     ):
+        if _is_input_list(sub_analyzers) and _is_analyzer_collection(inputs):
+            warnings.warn("MultiDiagnosticAnalyzer(inputs, sub_analyzers) is the old argument "
+                          "order; use MultiDiagnosticAnalyzer(sub_analyzers, inputs=...).",
+                          DeprecationWarning, stacklevel=2)
+            sub_analyzers, inputs = inputs, sub_analyzers
         super().__init__(
             diagnostic=None,
             file_ext=None,
