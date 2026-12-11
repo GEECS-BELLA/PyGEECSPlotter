@@ -6,7 +6,7 @@ Scan-analysis library for BELLA / GEECS scan data.
 - Changing the library (analyzers, displayers, core code) → use the
   `pygeecsplotter-dev` skill. It holds the rules and `scripts/verify.py`.
 - The skills are installed from `claude/skills/` (see `claude/README.md`).
-- Branch off `alex_dev` and open PRs against it. Don't commit, push or open a
+- Branch off `main` and open PRs against it. Don't commit, push or open a
   PR unless I ask. Never write to a real sfile while testing.
 
 ## My setup
