@@ -75,8 +75,8 @@ Rules for Tier 2:
 
 ## Git workflow
 
-One feature per branch off `origin/alex_dev`, PR back against it (never
-`main`).
+One feature per branch off `origin/main`, PR back against it (unless your
+`CLAUDE.md` names a different branch to work from).
 Don't commit, push or open a PR unless the user asks; building and verifying
 code does not mean they want it committed. Never touch the user's own
 checkout's uncommitted work: if needed, work in a separate `git worktree`.

@@ -39,6 +39,6 @@ python verify.py run --sfile S.txt -- python test.py # headless run; fails if th
 
 ## Contributing
 
-Branch off `alex_dev` and open PRs against it. Edit the skills here in
+Branch off `main` and open PRs against it. Edit the skills here in
 `claude/skills/`; keep them free of personal paths, machine details and
 unpublished results.
