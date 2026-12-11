@@ -1,16 +1,15 @@
-from typing import Optional, Dict, Any, List, Tuple
+from typing import Optional, Dict, Any, List, Tuple, Iterable
 
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
-from matplotlib.patches import Circle, FancyArrowPatch, Rectangle
+from matplotlib.patches import FancyArrowPatch, Rectangle
 
 from PyGEECSPlotter.displayers.scan_displayer import ScanDisplayer
-from PyGEECSPlotter.navigation_utils import scan_parameter_with_alias
+from PyGEECSPlotter.utils.navigation_utils import scan_parameter_with_alias
 
 
-# White -> blue -> red -> yellow: faint shots stay readable on a white page,
-# and the white floor makes the circular crop look clean.
+# White -> blue -> red -> yellow: faint shots stay readable on a white page.
 SPIRAL_CMAP = LinearSegmentedColormap.from_list(
     'spiral_white_hot',
     ['#ffffff', '#c8c8f0', '#3a3ad0', '#1a1a8c', '#c0106a', '#ff2a00', '#ffb000', '#ffff60'],
@@ -22,17 +21,20 @@ class SpiralScanGallery(ScanDisplayer):
     Every shot of a 2-D (e.g. spiral) scan, drawn at the scan position it was
     taken at.
 
-    Each scan step (one value of ``step_column``, by default the bin number)
-    becomes one framed cell. The cells are laid out on a grid whose columns
-    are the distinct ``x_parameter`` positions and whose rows are the
-    distinct ``y_parameter`` positions, so the figure reads like a map of
-    the scan. Inside each cell the step's shots are tiled ``shots_ncols``
-    wide. Arrows join the cells in step order, so the spiral path is
-    visible, and a circle marks the first step. All shots share one colour
+    Each scan step (bin, ``temp Bin number``) becomes one framed cell. The
+    cells are laid out on a grid whose columns are the distinct
+    ``x_parameter`` positions and whose rows are the distinct
+    ``y_parameter`` positions, so the figure reads like a map of the scan.
+    Inside each cell the bin's shots are tiled in a grid chosen from the
+    images' pixel shape so that the cell is as square as possible (see
+    ``ncols``). Arrows join the cells in bin order, so the spiral path is
+    visible, and a circle marks the first bin. All shots share one colour
     scale and one colour bar.
 
-    Filtering is done on the scan beforehand (``scan.filter_scan_data``):
-    only ``scan.active_data`` is drawn.
+    Only the selected shots (``scan.active_data``) are drawn: filter the
+    scan beforehand (``scan.filter(...)`` etc.). To show part of each image,
+    give the analyzer an ROI, e.g. ``ImageAnalyzer(diag, '.png',
+    analyzer_dict={'pipeline': [('roi', {'roi': [r0, r1, c0, c1]})]})``.
 
     Parameters
     ----------
@@ -44,44 +46,46 @@ class SpiralScanGallery(ScanDisplayer):
         median over its shots, so readback columns work as well as setpoints.
     bg : optional
         Background spec forwarded to the per-shot pipeline.
-    step_column : str, optional
-        Column that numbers the scan steps, in scan order. Default
-        ``'temp Bin number'``.
-    shots_ncols : int, optional
-        Shots per row inside each cell. Default 4.
-    max_shots_per_step : int, optional
-        Show at most this many shots per step (the first ones). Default all.
+    bins : iterable of int, optional
+        Bins to draw, in path order. Default: every bin among the selected
+        shots (``scan.bins()``), in order.
+    max_shots_per_bin : int, optional
+        Show at most this many shots per bin (the first ones). Default all.
     position_tol : float or (float, float), optional
         Step positions closer than this are treated as the same grid column
         (x) / row (y). One value for both axes, or ``(x_tol, y_tol)``.
         Default: a quarter of the largest gap between neighbouring step
         positions on that axis, which suits a regular grid; pass it
         explicitly for an irregular one.
-    crop_circle : (x0, y0, r), optional
-        Circle in image pixels (column, row, radius). Each image is cropped
-        to the circle's bounding square and the circle drawn dashed.
-    mask_outside_circle : bool, optional
-        With ``crop_circle``, blank the pixels outside the circle. Default
-        False.
+    label_fmt : str, optional
+        Format of the position values in the cell titles and on the axes.
+        Default ``'{:.4g}'``.
+    ncols : int, optional
+        Shots per row inside each cell. Default None: chosen automatically,
+        from the most shots in any bin and the images' median height / width,
+        so that each cell is as close to square as possible. All cells use
+        the same grid.
     invert_x, invert_y : bool, optional
         Put the largest x on the left / the largest y at the bottom.
         Default: x increases rightwards, y upwards.
     show_path : bool, optional
-        Draw the arrows and start marker. Default True.
+        Draw the arrows and start marker, in the gaps between the cells
+        (which are widened for them). Default True.
     display_dict : dict, optional
         ``figsize``, ``cmap`` (default a white-floored ``SPIRAL_CMAP``),
         ``vmin`` (default 0), ``vmax`` (default 99.9th percentile over all
         shots), ``origin`` (default ``'lower'``), ``xlabel``, ``ylabel``,
         ``cbar_label``, ``x_short`` / ``y_short`` (axis names in the cell
-        titles, default the column names), ``shot_inch`` (size of one shot thumbnail, default
-        1.0), ``value_fmt`` (format for position values, default ``'{:.3g}'``).
-    name, output_subdir, timestamp_files :
-        As for ``ScanDisplayer``.
+        titles, default the column names), ``shot_inch`` (longer side of one shot thumbnail,
+        default 1.0; the other side follows the images' shape).
+    output_subdir, timestamp_files :
+        As for ``ScanDisplayer``. The name (and so the file name) is
+        ``'<diagnostic>_spiral_gallery'``.
 
     Notes
     -----
     Creates its own figure; ``fig`` / ``ax`` arguments are ignored. Every
-    active shot is loaded and analyzed once. If two steps land on the same
+    active shot is loaded and analyzed once. If two bins land on the same
     grid cell (the path revisits a position) their shots are shown together
     in that cell and a warning is printed.
     """
@@ -92,34 +96,30 @@ class SpiralScanGallery(ScanDisplayer):
         x_parameter: str,
         y_parameter: str,
         bg=None,
-        step_column: str = 'temp Bin number',
-        shots_ncols: int = 4,
-        max_shots_per_step: Optional[int] = None,
+        bins: Optional[Iterable[int]] = None,
+        max_shots_per_bin: Optional[int] = None,
         position_tol=None,
-        crop_circle: Optional[Tuple[float, float, float]] = None,
-        mask_outside_circle: bool = False,
+        label_fmt: str = '{:.4g}',
+        ncols: Optional[int] = None,
         invert_x: bool = False,
         invert_y: bool = False,
         show_path: bool = True,
         display_dict: Optional[Dict[str, Any]] = None,
-        name: Optional[str] = None,
         output_subdir: Optional[str] = None,
         timestamp_files: bool = True,
     ):
-        if name is None:
-            name = f"{analyzer.output_diagnostic or analyzer.diagnostic}_spiral_gallery"
+        name = f"{analyzer.output_diagnostic or analyzer.diagnostic}_spiral_gallery"
         super().__init__(name=name, display_dict=display_dict,
                          output_subdir=output_subdir, timestamp_files=timestamp_files)
         self.analyzer = analyzer
         self.x_parameter = x_parameter
         self.y_parameter = y_parameter
         self.bg = bg
-        self.step_column = step_column
-        self.shots_ncols = int(shots_ncols)
-        self.max_shots_per_step = max_shots_per_step
+        self.bins = None if bins is None else [int(b) for b in bins]
+        self.max_shots_per_bin = max_shots_per_bin
         self.position_tol = position_tol
-        self.crop_circle = crop_circle
-        self.mask_outside_circle = mask_outside_circle
+        self.label_fmt = label_fmt
+        self.ncols = None if ncols is None else int(ncols)
         self.invert_x = invert_x
         self.invert_y = invert_y
         self.show_path = show_path
@@ -168,26 +168,24 @@ class SpiralScanGallery(ScanDisplayer):
         active = scan.active_data
         if len(active) == 0:
             raise RuntimeError("No active shots to display.")
-        if self.step_column not in active.columns:
-            raise KeyError(
-                f"{self.step_column!r} not in active_data; call scan.rebin(...) "
-                "or pass step_column."
-            )
         xcol = self._resolve_column(self.x_parameter, active)
         ycol = self._resolve_column(self.y_parameter, active)
         self._xcol, self._ycol = xcol, ycol
 
-        step_vals = active[self.step_column].to_numpy()
-        steps = np.unique(step_vals)
-        xs, ys, positions = [], [], []
-        for s in steps:
-            pos = np.where(step_vals == s)[0]
-            if self.max_shots_per_step is not None:
-                pos = pos[:int(self.max_shots_per_step)]
+        steps, xs, ys, positions = [], [], [], []
+        for b, rows in scan.iter_bins(self.bins):
+            if len(rows) == 0:
+                continue
+            pos = active.index.get_indexer(rows.index)      # positions into active_data
+            if self.max_shots_per_bin is not None:
+                pos = pos[:int(self.max_shots_per_bin)]
+            steps.append(b)
             positions.append(pos)
             xs.append(np.nanmedian(active[xcol].to_numpy(float)[pos]))
             ys.append(np.nanmedian(active[ycol].to_numpy(float)[pos]))
 
+        if not steps:
+            raise RuntimeError("None of the requested bins has selected shots.")
         tol = self.position_tol
         x_tol, y_tol = (tol, tol) if not isinstance(tol, (tuple, list)) else tol
         xi, x_centres = self._cluster(xs, x_tol)
@@ -202,7 +200,7 @@ class SpiralScanGallery(ScanDisplayer):
         for k, s in enumerate(steps):
             key = (int(rows[k]), int(cols[k]))
             if key in cells:
-                print(f"SpiralScanGallery: step {s} revisits the cell of step(s) "
+                print(f"SpiralScanGallery: bin {s} revisits the cell of bin(s) "
                       f"{cells[key]['steps']}; showing them together.")
                 cells[key]['steps'].append(s)
                 cells[key]['positions'] = np.concatenate([cells[key]['positions'], positions[k]])
@@ -218,21 +216,6 @@ class SpiralScanGallery(ScanDisplayer):
     # ------------------------------------------------------------------
     # Images
     # ------------------------------------------------------------------
-    def _crop(self, img):
-        if self.crop_circle is None:
-            return img, None
-        x0, y0, r = self.crop_circle
-        c0, c1 = int(np.floor(x0 - r)), int(np.ceil(x0 + r)) + 1
-        r0, r1 = int(np.floor(y0 - r)), int(np.ceil(y0 + r)) + 1
-        c0, r0 = max(c0, 0), max(r0, 0)
-        c1, r1 = min(c1, img.shape[1]), min(r1, img.shape[0])
-        out = np.array(img[r0:r1, c0:c1], dtype=float)
-        circle = (x0 - c0, y0 - r0, r)
-        if self.mask_outside_circle:
-            yy, xx = np.mgrid[0:out.shape[0], 0:out.shape[1]]
-            out[(xx - circle[0]) ** 2 + (yy - circle[1]) ** 2 > r ** 2] = np.nan
-        return out, circle
-
     def _load_images(self, scan, cells):
         """Analyze every shown shot once; returns ``{position: (shot, image)}``."""
         active = scan.active_data
@@ -262,11 +245,7 @@ class SpiralScanGallery(ScanDisplayer):
         cells, order, col_values, row_values = self._collect_steps(scan)
         images = self._load_images(scan, cells)
 
-        cropped = {}
-        for pos, (shot, img) in images.items():
-            cropped[pos] = (shot, *self._crop(img)) if img is not None else (shot, None, None)
-
-        finite = [im[np.isfinite(im)] for _, im, _ in cropped.values() if im is not None]
+        finite = [im[np.isfinite(im)] for _, im in images.values() if im is not None]
         finite = [f for f in finite if f.size]
         vmin = dd.get('vmin', 0)
         vmax = dd.get('vmax')
@@ -275,12 +254,16 @@ class SpiralScanGallery(ScanDisplayer):
 
         # --- layout, in inches so margins don't depend on the grid size ---
         n_rows, n_cols = len(row_values), len(col_values)
-        ncs = self.shots_ncols
         max_shots = max(len(c['positions']) for c in cells.values())
-        nrs = int(np.ceil(max_shots / ncs))
+        aspect = self._image_aspect(im for _, im in images.values())
+        ncs, nrs = self._shot_grid(max_shots, aspect, self.ncols)
+        # shot_inch is a thumbnail's longer side; the other follows the images' shape
         shot_in = dd.get('shot_inch', 1.0)
-        cell_w, cell_h = ncs * shot_in, nrs * shot_in
-        gap_w, gap_h = 0.5, 0.55
+        thumb_w, thumb_h = (shot_in, shot_in * aspect) if aspect <= 1 else (shot_in / aspect, shot_in)
+        cell_w, cell_h = ncs * thumb_w, nrs * thumb_h
+        # the path arrows run in the gaps, so leave them room
+        gap_w, gap_h = (0.8, 0.9) if self.show_path else (0.5, 0.55)
+        title_h = 0.2       # band above each box holding its title (inches)
         left, right, bottom, top = 1.4, 1.5, 1.1, 0.9
         fig_w = left + right + n_cols * cell_w + (n_cols - 1) * gap_w
         fig_h = bottom + top + n_rows * cell_h + (n_rows - 1) * gap_h
@@ -305,7 +288,7 @@ class SpiralScanGallery(ScanDisplayer):
             x0, y0, w, h = cell_box(row, col)
             pw, ph = w / ncs, h / nrs
             for k, pos in enumerate(cell['positions']):
-                shot, img, circle = cropped[int(pos)]
+                shot, img = images[int(pos)]
                 export_shots.append(shot)
                 export_steps.append(cell['steps'][0])
                 export_images.append(img)
@@ -318,9 +301,6 @@ class SpiralScanGallery(ScanDisplayer):
                     continue
                 mappable = a.imshow(img, cmap=cmap, vmin=vmin, vmax=vmax,
                                     origin=origin, interpolation='nearest')
-                if circle is not None:
-                    a.add_patch(Circle(circle[:2], circle[2], fill=False, ls='--',
-                                       lw=0.6, color='0.3'))
                 a.text(0.03, 0.97, str(shot), ha='left', va='top', fontsize=5,
                        color='0.35', transform=a.transAxes)
 
@@ -329,14 +309,14 @@ class SpiralScanGallery(ScanDisplayer):
         ov.set_axis_off()
         ov.set_xlim(0, 1)
         ov.set_ylim(0, 1)
-        fmt = dd.get('value_fmt', '{:.3g}')
+        fmt = self.label_fmt
         xshort = dd.get('x_short', self._short(self._xcol))
         yshort = dd.get('y_short', self._short(self._ycol))
 
         for (row, col), cell in cells.items():
             x0, y0, w, h = cell_box(row, col)
             ov.add_patch(Rectangle((x0, y0), w, h, fill=False, lw=0.8, ec='0.6'))
-            shots = [cropped[int(p)][0] for p in cell['positions']]
+            shots = [images[int(p)][0] for p in cell['positions']]
             steps = ', '.join(str(int(s)) for s in cell['steps'])
             span = f'{min(shots)}–{max(shots)}' if shots else '–'
             ov.text(x0 + w / 2, y0 + h + 0.004, f'step {steps} · {xshort} {fmt.format(cell["x"])}, '
@@ -364,34 +344,98 @@ class SpiralScanGallery(ScanDisplayer):
                 ha='center', va='center', rotation=90, fontsize=10)
 
         if self.show_path:
-            centres = []
-            for row, col in order:
+            # Work in inches so the geometry isn't skewed by the figure's
+            # aspect. Each arrow runs from the edge of one box to the edge of
+            # the next (the title band above a box counts as part of it), so
+            # it stays in the gaps and covers no shots.
+            fw, fh = figsize
+
+            def box_in(row, col):
                 x0, y0, w, h = cell_box(row, col)
-                centres.append((x0 + w / 2, y0 + h / 2))
-            for p, q in zip(centres[:-1], centres[1:]):
-                if p == q:
+                return (x0 * fw, y0 * fh, (x0 + w) * fw, (y0 + h) * fh + title_h * sy)
+
+            def centre_in(row, col):
+                x0, y0, w, h = cell_box(row, col)
+                return np.array([(x0 + w / 2) * fw, (y0 + h / 2) * fh])
+
+            def exit_point(c, d, box):
+                """Where the ray from c along d leaves box (x0, y0, x1, y1)."""
+                ts = []
+                for k, (lo, hi) in enumerate(((box[0], box[2]), (box[1], box[3]))):
+                    if d[k] > 0:
+                        ts.append((hi - c[k]) / d[k])
+                    elif d[k] < 0:
+                        ts.append((lo - c[k]) / d[k])
+                return c + min(ts) * d
+
+            segments = []
+            for a, b in zip(order[:-1], order[1:]):
+                if a == b:
                     continue
-                ov.add_patch(FancyArrowPatch(p, q, arrowstyle='-|>', mutation_scale=12,
-                                             lw=1.6, color='0.3', alpha=0.85,
-                                             shrinkA=8, shrinkB=8))
-            if centres:
-                cx, cy = centres[0]
-                ov.plot(cx, cy, 'o', ms=12, mfc='white', mec='k', mew=1.5)
-                ov.text(cx, cy - 0.025, 'start', ha='center', va='top', fontsize=8)
+                p, q = centre_in(*a), centre_in(*b)
+                d = q - p
+                tail = exit_point(p, d, box_in(*a))
+                head = exit_point(q, -d, box_in(*b))
+                segments.append((tail, head))
+            start = None
+            if segments:
+                # start marker just outside the first box, the first arrow beyond it
+                tail, head = segments[0]
+                u = (head - tail) / np.linalg.norm(head - tail)
+                start = tail + 0.14 * u
+                segments[0] = (start + 0.1 * u, head)
+            for tail, head in segments:
+                ov.add_patch(FancyArrowPatch((tail[0] / fw, tail[1] / fh),
+                                             (head[0] / fw, head[1] / fh),
+                                             arrowstyle='-|>', mutation_scale=24, lw=3.2,
+                                             color='0.25', shrinkA=4, shrinkB=4))
+            if start is not None:
+                cx, cy = start[0] / fw, start[1] / fh
+                ov.plot(cx, cy, 'o', ms=13, mfc='white', mec='k', mew=1.8, zorder=12)
+                ov.text(cx, cy - 0.15 * sy / fh, 'start', ha='center', va='top', fontsize=8)
 
         if mappable is not None:
-            cax = fig.add_axes([1 - (right * 0.6) * sx / figsize[0], y_lo + 0.15 * (y_hi - y_lo),
-                                0.15 * sx / figsize[0], 0.7 * (y_hi - y_lo)])
+            # as tall as the grid of boxes
+            cax = fig.add_axes([1 - (right * 0.6) * sx / figsize[0], y_lo,
+                                0.15 * sx / figsize[0], y_hi - y_lo])
             fig.colorbar(mappable, cax=cax, label=dd.get('cbar_label', 'counts (shared scale)'))
 
         diag = self.analyzer.output_diagnostic or self.analyzer.diagnostic
-        fig.suptitle(scan.scan_data_title(f'{diag} · every shot at its scan position'),
+        fig.suptitle(scan.scan_data_title(diag),
                      y=1 - (top * 0.35) * sy / figsize[1], fontsize=11)
 
         self.last_export = self._build_export(cells, order, col_values, row_values,
                                               export_shots, export_steps, export_images,
                                               vmin, vmax)
         return fig, ov
+
+    @staticmethod
+    def _image_aspect(images):
+        """Median height / width (pixels) of the images; 1 if there are none."""
+        ratios = [im.shape[0] / im.shape[1] for im in images
+                  if im is not None and im.ndim == 2 and im.shape[1] > 0 and im.shape[0] > 0]
+        return float(np.median(ratios)) if ratios else 1.0
+
+    @staticmethod
+    def _shot_grid(n_shots, aspect, ncols=None):
+        """
+        ``(ncols, nrows)`` of the thumbnails in a cell holding ``n_shots``
+        images of height / width ``aspect``. With ``ncols`` given, that many
+        columns. Otherwise the number of columns that makes the cell closest
+        to square; ties go to fewer empty slots, then to more columns.
+        """
+        n_shots = max(int(n_shots), 1)
+        if ncols is not None:
+            ncols = max(1, int(ncols))
+            return ncols, int(np.ceil(n_shots / ncols))
+
+        def score(nc):
+            nr = int(np.ceil(n_shots / nc))
+            squareness = abs(np.log(nc / (nr * aspect)))   # cell width / height, log
+            return (round(squareness, 9), nc * nr - n_shots, -nc)
+
+        best = min(range(1, n_shots + 1), key=score)
+        return best, int(np.ceil(n_shots / best))
 
     def _short(self, column):
         """Column name without an ``' Alias:...'`` tail, for cell titles."""
