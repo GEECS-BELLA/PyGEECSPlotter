@@ -39,6 +39,38 @@ scan.display_scan(RepresentativeImagePerBin(a, mode='max', parameter='CAM-HPD-CC
 scan.display_scan(CorrelationHeatmap([...]))
 ```
 
+## Perspective correction
+
+Cameras viewing a screen at an angle can be resampled onto a regular
+real-world grid with the `perspective_correct` pipeline step. It reads an
+NI Vision "user-points" calibration PNG (made in Vision Assistant; they live
+in the `Calibrations\Perspective Camera Calibrations` folder of the data
+drive; ask the user which file matches the camera and date).
+
+```python
+cal = r'<data root>\Calibrations\Perspective Camera Calibrations\<camera calibration>.png'
+a = ImageAnalyzer(diagnostic='IP2-CAM-Scatt2w', file_ext='.png', analyzer_dict={
+    'dx': 0.2, 'dy': 0.2,                       # = pixel_size, for per-bin displays
+    'pipeline': [('n_saturated', {}), ('subtract_bg', {}),
+                 ('perspective_correct', {'file': cal, 'units': 'mm', 'pixel_size': 0.2}),
+                 ('roi', {...}), ('counts', {}), ('second_moments', {})]})
+```
+
+Put it after `n_saturated` / `subtract_bg` and before ROI and analysis
+steps. Options: `units` (default the calibration's), `calibration_units`
+(for files saved without a unit), `pixel_size` (default keeps the camera
+resolution), `extent` (`'image'`, `'points'` or `[x0, x1, y0, y1]`),
+`image_offset` (the camera ROI's top-left pixel in the calibration image),
+`conserve_counts` (default True: image totals are kept). Dot-grid
+calibrations work too: every detected dot is used in a least-squares
+perspective fit, and `distortion='quadratic'` or `'cubic'` adds a
+lens-distortion correction fitted to the dots (needs 12 / 20+ dots; held at
+its edge value outside the dot grid). `analysis_2d_utils.perspective_map(...)
+['fit_rms']` gives the pixel residual at the dots, to compare the options.
+On plain arrays:
+`analysis_2d_utils.perspective_correct(data, cal['image_points'], cal['world_points'])`
+with `cal = utils.ni_calibration.read_ni_calibration(path)`.
+
 ## Fits, stats and correlations
 
 ```python

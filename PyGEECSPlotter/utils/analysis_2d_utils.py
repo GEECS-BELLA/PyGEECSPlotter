@@ -2,7 +2,8 @@
 
 Pure array maths used by ``ImageAnalyzer``'s pipeline steps, usable on their
 own: ROI handling, thresholding and filtering, centroids and beam centres,
-second moments, encircled energy, lineouts, masks, rotations and fits.
+second moments, encircled energy, lineouts, masks, rotations, fits and
+perspective correction.
 ``ImageAnalyzer`` keeps every name as a static-method alias, so
 ``ImageAnalyzer.centroid(...)`` and ``analysis_2d_utils.centroid(...)`` are
 the same function.
@@ -10,7 +11,7 @@ the same function.
 
 import numpy as np
 from scipy.signal import medfilt2d
-from scipy.ndimage import affine_transform
+from scipy.ndimage import affine_transform, map_coordinates
 from scipy.optimize import least_squares
 from sklearn.preprocessing import PolynomialFeatures
 from sklearn.linear_model import LinearRegression
@@ -888,3 +889,230 @@ def fit_gaussian_2d(xdata, ydata, zdata, p0=None, bounds=None,
         'sigma_y':    sy,
         'offset':     offset
     }
+
+
+# ---------------------------------------------------------------------------
+# Perspective correction
+# ---------------------------------------------------------------------------
+
+def fit_homography(src, dst):
+    """
+    3x3 projective transform H taking points `src` (N, 2) to `dst` (N, 2),
+    N >= 4 (exact for 4 points, least squares for more): dst ~ H @ [x, y, 1].
+    Uses the normalised DLT, so pixel and real-world scales can differ widely.
+    """
+    src = np.asarray(src, float)
+    dst = np.asarray(dst, float)
+    if src.shape != dst.shape or src.ndim != 2 or src.shape[1] != 2 or len(src) < 4:
+        raise ValueError(f"need two matching (N >= 4, 2) point arrays, got {src.shape} and {dst.shape}")
+
+    def normaliser(p):
+        c = p.mean(axis=0)
+        d = np.mean(np.hypot(*(p - c).T))
+        if d == 0:
+            raise ValueError("calibration points are all identical")
+        k = np.sqrt(2) / d
+        return np.array([[k, 0, -k*c[0]], [0, k, -k*c[1]], [0, 0, 1]])
+
+    Ts, Td = normaliser(src), normaliser(dst)
+    s = apply_homography(Ts, src)
+    d = apply_homography(Td, dst)
+    A = []
+    for (x, y), (u, v) in zip(s, d):
+        A.append([-x, -y, -1, 0, 0, 0, u*x, u*y, u])
+        A.append([0, 0, 0, -x, -y, -1, v*x, v*y, v])
+    _, sv, vt = np.linalg.svd(np.asarray(A))
+    if sv[-2] < 1e-10 * sv[0]:
+        raise ValueError("degenerate calibration points (three or more on a line?)")
+    H = np.linalg.inv(Td) @ vt[-1].reshape(3, 3) @ Ts
+    return H / H[2, 2]
+
+
+def apply_homography(H, xy):
+    """Map points `xy` (N, 2) through the 3x3 projective transform H."""
+    xy = np.atleast_2d(np.asarray(xy, float))
+    p = np.c_[xy, np.ones(len(xy))] @ np.asarray(H, float).T
+    return p[:, :2] / p[:, 2:]
+
+
+_DISTORTION_DEGREES = {'quadratic': 2, 'cubic': 3}
+
+
+def _poly_terms(u, v, degree):
+    """Monomials u**i * v**j, i + j <= degree, stacked on a new last axis."""
+    return np.stack([u**i * v**j for i in range(degree + 1) for j in range(degree + 1 - i)], -1)
+
+
+def fit_distortion(image_points, world_points, H, degree=3):
+    """
+    Polynomial correction on top of a perspective fit: the pixel offsets
+    image_points - H^-1(world_points), fitted as a polynomial of `degree` in
+    the world coordinates (scaled to [-1, 1] over the points' bounding box).
+    H maps image -> world (fit_homography(image_points, world_points)).
+
+    Returns a model dict for distortion_offset, with 'rms_perspective' and
+    'rms' (pixel residuals at the points before / after the correction).
+    Needs at least twice as many points as polynomial terms (12 for
+    quadratic, 20 for cubic), so it suits dot-grid calibrations.
+    """
+    image_points = np.asarray(image_points, float)
+    world_points = np.asarray(world_points, float)
+    degree = int(degree)
+    n_terms = (degree + 1) * (degree + 2) // 2
+    if degree < 1 or len(world_points) < 2 * n_terms:
+        raise ValueError(f"a degree-{degree} distortion fit needs at least {2 * n_terms} "
+                         f"calibration points, got {len(world_points)}")
+    residual = image_points - apply_homography(np.linalg.inv(H), world_points)
+    lo, hi = world_points.min(axis=0), world_points.max(axis=0)
+    centre, half = 0.5 * (lo + hi), 0.5 * (hi - lo)
+    half[half == 0] = 1.0
+    model = {'degree': degree, 'centre': centre, 'half': half}
+    u, v = ((world_points - centre) / half).T
+    A = _poly_terms(u, v, degree)
+    model['coef'], *_ = np.linalg.lstsq(A, residual, rcond=None)
+    model['rms_perspective'] = float(np.sqrt(np.mean(np.sum(residual**2, axis=1))))
+    model['rms'] = float(np.sqrt(np.mean(np.sum((residual - A @ model['coef'])**2, axis=1))))
+    return model
+
+
+def distortion_offset(model, X, Y):
+    """
+    Pixel offsets (d_col, d_row) of the fit_distortion `model` at world
+    coordinates X, Y. Outside the calibration points' bounding box the
+    offset is held at its value on the box edge rather than extrapolated.
+    """
+    u = np.clip((np.asarray(X, float) - model['centre'][0]) / model['half'][0], -1, 1)
+    v = np.clip((np.asarray(Y, float) - model['centre'][1]) / model['half'][1], -1, 1)
+    d = _poly_terms(u, v, model['degree']) @ model['coef']
+    return d[..., 0], d[..., 1]
+
+
+def perspective_map(shape, image_points, world_points, pixel_size=None, extent='image',
+                    max_pixels=None, distortion=None):
+    """
+    Resampling map from an image of `shape` (rows, cols) to a regular
+    real-world grid, given matching image points (pixel x, y) and world
+    points (N >= 4, see ``utils.ni_calibration.read_ni_calibration``).
+
+    pixel_size: output pixel size in world units; default keeps the image's
+    resolution at the calibration points. extent: 'image' (the whole image,
+    mapped to the world), 'points' (bounding box of the world points) or
+    [x_min, x_max, y_min, y_max] in world units. max_pixels caps the output
+    size (default 4x the input). distortion: None (perspective only),
+    'quadratic', 'cubic' or a polynomial degree, adding a lens-distortion
+    correction fitted to the points (see fit_distortion; needs many points,
+    e.g. a dot grid).
+
+    Returns a dict: 'x', 'y' (world coordinates of the output pixel centres;
+    output row i is world y[i]), 'rows', 'cols' (source pixel coordinates of
+    every output pixel), 'scale' (source pixels per output pixel, for
+    conserving counts), 'inside' (output pixels with a source pixel),
+    'pixel_size', 'H' (image -> world), 'distortion' (the fit_distortion
+    model or None) and 'fit_rms' (pixel residual at the calibration points).
+    """
+    image_points = np.asarray(image_points, float)
+    world_points = np.asarray(world_points, float)
+    H = fit_homography(image_points, world_points)
+    Hi = np.linalg.inv(H)
+    n_rows, n_cols = shape
+    degree = _DISTORTION_DEGREES.get(distortion, distortion) if isinstance(distortion, str) \
+        else distortion
+    if isinstance(degree, str):
+        raise ValueError(f"distortion must be None, 'quadratic', 'cubic' or a degree, got {distortion!r}")
+    model = fit_distortion(image_points, world_points, H, degree) if degree else None
+
+    # world area of one pixel at the calibration points: |det J| = |det H| / w**3
+    centre = image_points.mean(axis=0)
+    w_ref = H[2] @ [centre[0], centre[1], 1.0]
+    if pixel_size is None:
+        pixel_size = float(np.sqrt(abs(np.linalg.det(H)) / abs(w_ref)**3))
+    if not pixel_size > 0:
+        raise ValueError(f"pixel_size must be positive, got {pixel_size}")
+
+    if isinstance(extent, str) and extent == 'points':
+        (x0, y0), (x1, y1) = world_points.min(axis=0), world_points.max(axis=0)
+    elif isinstance(extent, str) and extent == 'image':
+        corners = np.array([[-0.5, -0.5], [n_cols - 0.5, -0.5],
+                            [n_cols - 0.5, n_rows - 0.5], [-0.5, n_rows - 0.5]])
+        w = np.c_[corners, np.ones(4)] @ H[2]
+        if np.any(np.sign(w) != np.sign(w_ref)):
+            raise ValueError("part of the image lies beyond the calibration's horizon; "
+                             "use extent='points' or an explicit [x0, x1, y0, y1]")
+        world = apply_homography(H, corners)
+        (x0, y0), (x1, y1) = world.min(axis=0), world.max(axis=0)
+    else:
+        x0, x1, y0, y1 = map(float, extent)
+        if not (x1 > x0 and y1 > y0):
+            raise ValueError(f"extent must be [x_min, x_max, y_min, y_max], got {extent}")
+
+    nx = max(int(round((x1 - x0) / pixel_size)), 1)
+    ny = max(int(round((y1 - y0) / pixel_size)), 1)
+    if max_pixels is None:
+        max_pixels = 4 * n_rows * n_cols
+    if nx * ny > max_pixels:
+        raise ValueError(f"perspective-corrected image would be {ny} x {nx} pixels; "
+                         f"use a larger pixel_size or a smaller extent")
+    x = x0 + (np.arange(nx) + 0.5) * pixel_size
+    y = y0 + (np.arange(ny) + 0.5) * pixel_size
+
+    X, Y = np.meshgrid(x, y)
+    p = np.tensordot(Hi, np.stack([X, Y, np.ones_like(X)]), axes=1)
+    w = p[2]
+    with np.errstate(divide='ignore', invalid='ignore'):
+        cols, rows = p[0] / w, p[1] / w
+        scale = abs(np.linalg.det(Hi)) / np.abs(w)**3 * pixel_size**2
+    if model is not None:
+        d_col, d_row = distortion_offset(model, X, Y)
+        cols, rows = cols + d_col, rows + d_row
+        if nx > 1 and ny > 1:     # source pixels per output pixel, from the map itself
+            dc_di, dc_dj = np.gradient(cols)
+            dr_di, dr_dj = np.gradient(rows)
+            scale = np.abs(dc_dj * dr_di - dc_di * dr_dj)
+        fit_rms = model['rms']
+    else:
+        fit_rms = float(np.sqrt(np.mean(np.sum(
+            (apply_homography(Hi, world_points) - image_points)**2, axis=1))))
+    # output pixels behind the horizon have no source pixel
+    w_ref_inv = Hi[2] @ [*apply_homography(H, centre)[0], 1.0]
+    front = np.sign(w) == np.sign(w_ref_inv)
+    inside = front & (rows >= -0.5) & (rows <= n_rows - 0.5) & (cols >= -0.5) & (cols <= n_cols - 0.5)
+    rows[~front], cols[~front], scale[~front] = -2.0, -2.0, 0.0
+    return {'x': x, 'y': y, 'rows': rows, 'cols': cols, 'scale': scale, 'inside': inside,
+            'pixel_size': pixel_size, 'H': H, 'distortion': model, 'fit_rms': fit_rms}
+
+
+def remap_image(data, pmap, order=1, fill_value=0, conserve_counts=True):
+    """
+    Resample `data` onto the grid of `pmap` (from perspective_map), with
+    spline interpolation of `order` (1 = bilinear). conserve_counts scales
+    each output pixel by the source area it covers, so the image total (e.g.
+    charge or energy) is kept; otherwise values per pixel are kept. Output
+    pixels outside the source image get fill_value.
+    """
+    data = np.asarray(data, float)
+    out = map_coordinates(data, [pmap['rows'], pmap['cols']], order=order,
+                          mode='nearest', prefilter=order > 1)
+    if conserve_counts:
+        out = out * pmap['scale']
+    out[~pmap['inside']] = fill_value
+    return out
+
+
+def perspective_correct(data, image_points, world_points, pixel_size=None, extent='image',
+                        order=1, fill_value=0, conserve_counts=True, distortion=None):
+    """
+    Perspective-correct an image to a regular real-world grid.
+
+    image_points (pixel x, y) and world_points (N >= 4) are matching
+    reference points, e.g. from ``utils.ni_calibration.read_ni_calibration``.
+    See perspective_map for pixel_size, extent and distortion, and remap_image for
+    order, fill_value and conserve_counts.
+
+    Returns (corrected, x, y): x, y are the world coordinates of the output
+    pixel centres (columns, rows).
+    """
+    pmap = perspective_map(np.shape(data), image_points, world_points,
+                           pixel_size=pixel_size, extent=extent, distortion=distortion)
+    out = remap_image(data, pmap, order=order, fill_value=fill_value,
+                      conserve_counts=conserve_counts)
+    return out, pmap['x'], pmap['y']
