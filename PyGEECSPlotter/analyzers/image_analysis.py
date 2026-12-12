@@ -15,6 +15,7 @@ import warnings
 warnings.filterwarnings("ignore", category=RuntimeWarning, message="Mean of empty slice")
 
 import PyGEECSPlotter.utils.ni_imread as ni_imread
+from PyGEECSPlotter.utils.ni_calibration import read_ni_calibration, length_scale
 import PyGEECSPlotter.utils.analysis_2d_utils as a2d
 import PyGEECSPlotter.utils.analysis_1d_utils as a1d
 import PyGEECSPlotter.utils.plotting as gplt
@@ -372,6 +373,7 @@ class ImageAnalyzer(DiagnosticAnalyzer):
         'n_saturated':      '_step_n_saturated',
         'subtract_bg':      '_step_subtract_bg',
         'bg_const':         '_step_bg_const',
+        'perspective_correct': '_step_perspective_correct',
         'roi':              '_step_roi',
         'auto_roi':         '_step_auto_roi',
         'remove_outliers':  '_step_remove_outliers',
@@ -401,6 +403,79 @@ class ImageAnalyzer(DiagnosticAnalyzer):
 
     def _step_bg_const(self, s, value=0):
         s['data'] = s['data'] - value
+
+    def _step_perspective_correct(self, s, file=None, pixel_size=None, units=None,
+                                  calibration_units=None, extent='image', image_offset=(0, 0),
+                                  order=1, fill_value=0, conserve_counts=True, distortion=None):
+        """
+        Resample the image onto a regular real-world grid using an NI Vision
+        user-points (perspective) calibration PNG (`file`, e.g. from the
+        'Perspective Camera Calibrations' folder; see utils.ni_calibration).
+
+        units: output length unit ('mm', 'um', 'inch', ...); default the
+        calibration's own. calibration_units: the calibration's unit, for
+        files saved without one. pixel_size: output pixel size in `units`;
+        default keeps the camera resolution at the calibration points.
+        extent: 'image', 'points' or [x0, x1, y0, y1] in `units` (see
+        analysis_2d_utils.perspective_map). image_offset: (x, y) pixel
+        position of this camera image's top-left pixel in the calibration
+        image, if the camera saved an ROI; earlier 'roi' / 'auto_roi' steps
+        are accounted for automatically. conserve_counts keeps the image
+        total (counts) rather than counts per pixel. distortion: None,
+        'quadratic' or 'cubic' adds a lens-distortion correction fitted to
+        the calibration points (dot-grid calibrations only; 4 points are too
+        few).
+
+        Put it after 'n_saturated' and 'subtract_bg' and before ROI and
+        analysis steps. Later steps use dx = dy = pixel_size and
+        spatial_units = units; set the same 'dx' / 'dy' in analyzer_dict so
+        per-bin means display with the right scale.
+        """
+        if file is None:
+            raise ValueError("perspective_correct needs file=<NI calibration .png>")
+        cal = read_ni_calibration(file)
+        cal_units = calibration_units or cal['units']
+        if units is None or units == cal_units:
+            factor, units = 1.0, cal_units
+        elif cal_units is None:
+            raise ValueError(f"{os.path.basename(cal['file'])} has no unit; give "
+                             f"calibration_units to convert to {units!r}")
+        else:
+            factor = length_scale(cal_units, units)
+
+        # calibration pixels -> pixels of the current (possibly cropped) data
+        r_off, c_off = s['roi_offset']
+        shift = np.array([c_off + image_offset[0], r_off + image_offset[1]], float)
+        key = (cal['file'], os.path.getmtime(cal['file']), np.shape(s['data']), tuple(shift),
+               factor, pixel_size, extent if isinstance(extent, str) else tuple(extent),
+               distortion)
+        cache = self.__dict__.setdefault('_perspective_maps', {})
+        if key not in cache:
+            if len(cache) >= 4:
+                cache.pop(next(iter(cache)))
+            cache[key] = a2d.perspective_map(
+                np.shape(s['data']), cal['image_points'] - shift,
+                cal['world_points'] * factor, pixel_size=pixel_size, extent=extent,
+                distortion=distortion)
+        pmap = cache[key]
+
+        s['data'] = a2d.remap_image(s['data'], pmap, order=order, fill_value=fill_value,
+                                    conserve_counts=conserve_counts)
+        ps = pmap['pixel_size']
+        ad = s['ad']
+        if any(k in ad and not np.isclose(ad[k], ps) for k in ('dx', 'dy')) \
+                and not getattr(self, '_perspective_dx_warned', False):
+            warnings.warn(f"perspective_correct: output pixel size is {ps:.6g} {units or ''}, "
+                          f"but analyzer_dict dx/dy = {ad.get('dx')}/{ad.get('dy')}; steps after "
+                          f"the correction use {ps:.6g}. Set dx = dy = {ps:.6g} (or pixel_size) "
+                          f"so per-bin displays match.", stacklevel=3)
+            self._perspective_dx_warned = True
+        s['ad'] = {**ad, 'dx': ps, 'dy': ps}
+        if units is not None:
+            s['ad']['spatial_units'] = units
+        s['roi_offset'] = (0, 0)               # now pixels of the corrected image
+        s['x'], s['y'] = pmap['x'], pmap['y']  # world coordinates, until a later step resets them
+        s['x0'] = s['y0'] = None
 
     def _step_roi(self, s, roi=None):
         if roi is None:
@@ -575,6 +650,8 @@ class ImageAnalyzer(DiagnosticAnalyzer):
     fit_2d_polynomial = staticmethod(a2d.fit_2d_polynomial)
     apply_elliptical_mask = staticmethod(a2d.apply_elliptical_mask)
     extract_subarray = staticmethod(a2d.extract_subarray)
+    perspective_correct = staticmethod(a2d.perspective_correct)
+    read_ni_calibration = staticmethod(read_ni_calibration)
     add_lineout_to_imshow = staticmethod(gplt.add_lineout_to_imshow)
     overlay_fitted_curve = staticmethod(gplt.overlay_fitted_curve)
 
