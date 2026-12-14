@@ -174,6 +174,7 @@ PyGEECSPlotter/
     ecs_live_dumps       ECS live dump files
     sfile_utils          masterlog helpers
     ni_imread            12-bit / IMAQ PNG reader
+    ni_calibration       NI Vision perspective-calibration reader
     plotting, geecs_cmaps, pix_cmaps, widgets
 ```
 
@@ -184,7 +185,7 @@ PyGEECSPlotter/
 | `diagnostic_analyzer` | `DiagnosticAnalyzer` | Base class: the per-shot contract |
 | `multi_diagnostic_analyzer` | `MultiDiagnosticAnalyzer` | Base for analyzers needing several diagnostics per shot |
 | `data_reader` | `DataReader` | Load only (`.png`, `.txt`), no analysis |
-| `image_analysis` | `ImageAnalyzer`, `ScaledImageAnalyzer` | Configurable image pipeline (bg, ROI, threshold, filters, centroids, moments, lineouts, fits, fluence) |
+| `image_analysis` | `ImageAnalyzer`, `ScaledImageAnalyzer` | Configurable image pipeline (bg, perspective correction, ROI, threshold, filters, centroids, moments, lineouts, fits, fluence) |
 | `column_math_analysis` | `ColumnMathAnalyzer` | New sfile columns from existing ones |
 | `shot_compare_analysis` | `ShotCompareReader` | Several analyzers on the same shot |
 | `spectrum_analysis` | `OpticalSpectrumAnalyzer` | 1-D optical spectra |

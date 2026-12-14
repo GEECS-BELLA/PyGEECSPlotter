@@ -174,7 +174,7 @@ PyGEECSPlotter/
   displayers/           scan_displayer, multi_scan_displayer, _*_binning / _shot_selection
                         helpers; scalars/ lineouts/ images/ hybrid/ magspec/ day/
   utils/                analysis_2d_utils, analysis_1d_utils, fitting, io_utils,
-                        navigation_utils, ecs_live_dumps, sfile_utils, ni_imread,
+                        navigation_utils, ecs_live_dumps, sfile_utils, ni_imread, ni_calibration,
                         plotting, geecs_cmaps, pix_cmaps, widgets, tdms_utils, provenance
   _legacy.py            old flat module paths -> new modules (DeprecationWarning)
 ```
@@ -205,6 +205,9 @@ the new paths. Every new folder needs an `__init__.py`.
 - `utils/navigation_utils.py` — path resolution (top dir, sfile paths, analysis
   dirs, scan discovery).
 - `utils/ni_imread.py` — 12-bit / IMAQ PNG reader (`read_imaq_image`).
+- `utils/ni_calibration.py` — reads NI Vision perspective / dot-grid
+  calibration PNGs for `ImageAnalyzer`'s `perspective_correct` step; the
+  file format is reverse-engineered, see `perspective-correction.md`.
 - `utils/ecs_live_dumps.py` — ECS Live dump values. `read_ecs_live_dump(path)`
   parses a dump once into `{device: {param: value}}`; prefer it over
   `get_ecs_live_dumps_parameter_value`, which re-reads the file per value.

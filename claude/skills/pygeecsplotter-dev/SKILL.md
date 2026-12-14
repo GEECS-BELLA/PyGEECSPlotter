@@ -34,6 +34,10 @@ Read only the reference that matches the task, not all of them:
 - `references/multi-diagnostic.md` — before writing or changing a
   `MultiDiagnosticAnalyzer`, or an analyzer slow enough that re-running it
   for every scan-level view hurts (the save-once / reader pattern).
+- `references/perspective-correction.md` — before touching
+  `perspective_correct`, `utils/ni_calibration.py` or the perspective /
+  distortion maths. Covers the reverse-engineered NI calibration format,
+  what isn't decoded, conventions and validation results.
 - `references/magspec.md` — before touching the magnetic spectrometer, e-beam
   or ICT bridges. The numerics (and their MATLAB-parity rules) are in the
   private `pw_py_magspec` package, not here.
