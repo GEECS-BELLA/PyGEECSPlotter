@@ -15,7 +15,7 @@ Modules are grouped by what they show:
     lineouts/   1-D per-shot output: Lineout*, Trace*, OpticalSpectrum*
     images/     2-D per-shot output: ImageGridDisplayer, MeanImagePerBin,
                 ShotSelectionGrid, SampledImages, RepresentativeImagePerBin,
-                PeakWidthImages
+                PeakWidthImages, SpiralScanGallery
     hybrid/     several diagnostics or several scans in one view: ShotCompare,
                 MultiDiagnosticAlignment, FocalScanDisplayer, FocusStatsDisplayer,
                 MultiScan*
@@ -66,7 +66,10 @@ each bin; ``ShotSelectionGrid`` subclasses pick one real shot per panel —
 ``RepresentativeImagePerBin`` (first / last / max / min per bin).
 ``PeakWidthImages`` is a three-panel ``RepresentativeImagePerBin``: the
 peak bin of a column's per-bin mean, and the bins one half width either
-side (``find_peak_bins``).
+side (``find_peak_bins``). ``SpiralScanGallery`` is for scans over two
+parameters (e.g. a spiral scan of a mirror's horizontal / vertical
+axes): every shot drawn at its position, one framed cell per bin on an
+x / y grid, arrows in the gaps showing the order the bins were taken in.
 
 Focal scan
 ----------
@@ -133,6 +136,7 @@ from PyGEECSPlotter.displayers.images.mean_image_per_bin import MeanImagePerBin
 from PyGEECSPlotter.displayers.images.sampled_images import SampledImages
 from PyGEECSPlotter.displayers.images.representative_image_per_bin import RepresentativeImagePerBin
 from PyGEECSPlotter.displayers.images.peak_width_images import PeakWidthImages, find_peak_bins
+from PyGEECSPlotter.displayers.images.spiral_scan_gallery import SpiralScanGallery
 from PyGEECSPlotter.displayers.hybrid.focal_scan import FocalScanDisplayer
 from PyGEECSPlotter.displayers.hybrid.focus_stats import FocusStatsDisplayer
 from PyGEECSPlotter.displayers.hybrid.multi_diagnostic_alignment import MultiDiagnosticAlignment
@@ -173,6 +177,7 @@ __all__ = [
     "SampledImages",
     "RepresentativeImagePerBin",
     "PeakWidthImages",
+    "SpiralScanGallery",
     "find_peak_bins",
     "FocalScanDisplayer",
     "FocusStatsDisplayer",
