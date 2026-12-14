@@ -63,9 +63,10 @@ resolution), `extent` (`'image'`, `'points'` or `[x0, x1, y0, y1]`),
 `image_offset` (the camera ROI's top-left pixel in the calibration image),
 `conserve_counts` (default True: image totals are kept). Dot-grid
 calibrations work too: every detected dot is used in a least-squares
-perspective fit, and `distortion='quadratic'` or `'cubic'` adds a
-lens-distortion correction fitted to the dots (needs 12 / 20+ dots; held at
-its edge value outside the dot grid). `analysis_2d_utils.perspective_map(...)
+perspective fit; **use `distortion='quadratic'` for grid calibrations**,
+which matches the old NI correction to ~0.06 px (`'cubic'` also exists; the
+term needs 12 / 20+ dots and is held at its edge value outside the dot
+grid). `analysis_2d_utils.perspective_map(...)
 ['fit_rms']` gives the pixel residual at the dots, to compare the options.
 On plain arrays:
 `analysis_2d_utils.perspective_correct(data, cal['image_points'], cal['world_points'])`

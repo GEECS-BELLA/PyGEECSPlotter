@@ -12,8 +12,9 @@ functions in `utils/analysis_2d_utils.py` (`fit_homography`,
 4. The correction: maths and conventions
 5. The pipeline step
 6. Validation results
-7. Known problem files
-8. Re-deriving or debugging the format
+7. Comparison with the old NI Vision correction, and recommended settings
+8. Known problem files
+9. Re-deriving or debugging the format
 
 ## 1. What the calibration files are
 
@@ -116,7 +117,7 @@ N-dot structure appears a second time later in the block (an identical
 copy, e.g. at byte 15524 in `m3a grid calibration.png`). The 754 is a
 **fixed, observed offset**, not a parsed field; `_read_grid` checks that
 the two counts match and raises ValueError otherwise. If a new file fails
-there, look for the structure elsewhere (section 8) before anything else.
+there, look for the structure elsewhere (section 9) before anything else.
 
 ## 3. How the format was confirmed, and what is not decoded
 
@@ -221,7 +222,7 @@ Counts: a synthetic blob through F3M7, the F3M7 calibration image and 20
 real shots of IP2-CAM-Scatt2w (2026-08-17 Scan 013) kept their totals to
 within 0.002 %. A blob through every grid file with distortion='cubic'
 kept its total to 4 significant figures (not run for
-`CAM_LT_ShotControl-wrong.png`, see section 7).
+`CAM_LT_ShotControl-wrong.png`, see section 8).
 
 Fit error at the grid dots (RMS px), using all dots, then held out (fit on a
 random half, score the other half, mean of 20 splits; '-' = too few dots):
@@ -249,13 +250,64 @@ random half, score the other half, mean of 20 splits; '-' = too few dots):
 | m3a grid calibration sauvola | 388 | 1.31 | 1.06 | 0.72 | 1.32 / 1.08 / 0.74 |
 | m3a grid calibration | 293 | 1.07 | 0.89 | 0.58 | 1.11 / 0.91 / 0.62 |
 
-Reading it: cubic helps on lens-distorted cameras (the residuals form a
-smooth pattern); quadratic sometimes does slightly worse than
-perspective-only on held-out dots, so distortion stays optional and off by
-default. `perspective_map(...)['fit_rms']` reports the all-dots value for
-choosing per camera.
+Reading it: a distortion term helps on lens-distorted cameras (the
+residuals form a smooth pattern). On held-out dots alone, quadratic is
+sometimes slightly worse than perspective-only (e.g. 2BL ShotShutter2,
+M4A), but the comparison with NI's own correction (section 7) settles the
+choice: **use `distortion='quadratic'` for grid calibrations**. The code's
+default stays `None` (needed for user-points files, which have too few
+points). `perspective_map(...)['fit_rms']` reports the all-dots value.
 
-## 7. Known problem files
+## 7. Comparison with the old NI Vision correction, and recommended settings
+
+**Recommended settings:**
+- **Grid calibrations: `distortion='quadratic'`.** It reproduces NI's
+  lens-distortion correction to ~0.06 px; perspective-only is off by up
+  to ~0.7 px, and cubic is no closer to NI than quadratic.
+- **User-points calibrations: no distortion** (4 points can't support it);
+  the geometry is then identical to NI's.
+- **To match NI's numbers** (rather than conserve totals), use
+  `conserve_counts=False` and NI's pixel size and extent (below). NI keeps
+  counts per pixel; the library default keeps the image total.
+
+The old method is NI Vision's correction of the raw image with the same
+calibration PNG, written as `analysis/ScanNNN/<camera>_pcor/` PNGs. Each
+`_pcor` PNG records its own grid: the `unIt` chunk holds the pixel size
+(float32 x, y) and unit byte, and its decompressed `niEi` chunk holds three
+little-endian float64 at byte 74: the world (x, y) of the **centre** of
+pixel (0, 0), then the pixel size. NI covers the whole raw frame. To put
+the library on NI's grid: `pixel_size = ps`, `extent = [x0 - ps/2, x0 -
+ps/2 + nx*ps, y0 - ps/2, y0 - ps/2 + ny*ps]`, with `conserve_counts=False`.
+
+Results (2026-12, library on NI's grid; tile shifts by phase correlation
+over 96 px tiles in the beam):
+
+| Camera, scan | Calibration | Geometry vs NI | Intensity vs NI |
+|---|---|---|---|
+| CAM-1BL-CompInput, 2026-12-10 Scan 016 (100 shots) | `CAM-1BL-CompInput.png`, user points | shift 0.000 px; NI's frame matches the library's fit to < 0.5 px | NI = raw - 1 count (exactly, at pixels that land on raw pixels); otherwise ~0.4 count RMS, max 2 |
+| CAM-LT-Amp3Leak (main), PWlaserData 2026-12-10 Scan 003 (10 shots) | `CAM-LT-Amp3Leak-20250129.png`, grid | quadratic: 0.06 px RMS, max 0.12 px (none: 0.24 / 0.72; cubic: 0.07 / 0.13) | NI = raw - 1 count (median); a few counts of speckle in the beam from the ~0.1 px model difference |
+| CAM-LT-Amp3Leak-Sub, 2026-12-10 Scan 016 (100 shots) | same | quadratic: 0.07 px RMS, max 0.13 px (none: 0.24 / 0.73) | NI rounds down by 0-2 of this camera's coarse steps (516 units; ~7-bit data) |
+
+Notes:
+- Both Amp3Leak comparisons used the 2025-01-29 grid (82 dots), which is
+  what NI used; its `_pcor` origin matches that file's frame, not 01-30's.
+- The one-count drop is in NI's output, not the library's: where an output
+  pixel lands exactly on a raw pixel, the library returns the raw value
+  and NI returns raw - 1 count. Nobody knows which step of the old code
+  does it; the library deliberately doesn't (add `('bg_const', {'value':
+  1})` to imitate it).
+- Not bit-identical: after the offset, ~0.4 count RMS remains on CompInput
+  (bilinear interpolation matched best; nearest and bicubic are far worse;
+  rounding and weight quantisation don't explain the rest). It's inside
+  NI's resampler and was judged not worth chasing.
+- Outside the dots, the library holds the distortion at its edge value and
+  NI extrapolates its model, so they can differ by a fraction of a pixel
+  there (seen on a bright spot below the Amp3Leak dot area).
+- CAM-LT-Amp3Leak-Sub stores ~7-bit data (values in steps of 516, sBIT 7);
+  the main CAM-LT-Amp3Leak is ~11-bit (steps of 32, sBIT 11). The library
+  reader handles both correctly; use the main camera for tests.
+
+## 8. Known problem files
 
 - `H20Jet2026\20260814\IP2-CAM-Scatt2w_Calibration.png`: world points
   (0,0), (135,0), (135,171), (0,135) mm. The last is probably meant to be
@@ -273,7 +325,7 @@ choosing per camera.
   (use 'points'). Files with "wrong" in the name were presumably
   superseded.
 
-## 8. Re-deriving or debugging the format
+## 9. Re-deriving or debugging the format
 
 List chunks (the pixel data is skipped):
 
